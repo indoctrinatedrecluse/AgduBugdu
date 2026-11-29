@@ -87,14 +87,56 @@ public partial class SettingsModalViewModel : ViewModelBase
 
     // --- AI Assistant Category ---
     [ObservableProperty] private AiProviderKind _aiProvider = AiProviderKind.Ollama;
+    [ObservableProperty] private AiProviderPreset _selectedAiPreset = AiProviderCatalog.GetPreset(AiProviderKind.Ollama);
     [ObservableProperty] private string _aiEndpointUrl = "http://localhost:11434";
     [ObservableProperty] private string _aiModelName = "qwen2.5-coder:7b";
     [ObservableProperty] private string _aiApiKey = string.Empty;
+    [ObservableProperty] private string _aiCustomAgyPath = string.Empty;
     [ObservableProperty] private bool _aiEnableGhostText = false;
+    [ObservableProperty] private bool _aiEnableWorkspaceTools = true;
+    [ObservableProperty] private bool _aiEnableAutoCompaction = true;
+    [ObservableProperty] private int _aiMaxContextTokens = 32000;
     [ObservableProperty] private bool _lspEnabled = true;
 
-    public AiProviderKind[] AvailableAiProviders { get; } = Enum.GetValues<AiProviderKind>();
+    private bool _suppressAiPresetSync;
+
+    public IReadOnlyList<AiProviderPreset> AvailableAiProviders => AiProviderCatalog.All;
     public ObservableCollection<string> DiscoveredAiModels { get; } = new();
+
+    public bool ShowAgyPathOption => AiProvider == AiProviderKind.AntigravityAcp;
+    public bool ShowByokOptions => AiProvider != AiProviderKind.AntigravityAcp;
+    public bool ShowEndpointOption => AiProvider is AiProviderKind.Ollama or AiProviderKind.OpenAi or AiProviderKind.OpenRouter or AiProviderKind.DeepSeek or AiProviderKind.OpenAiCompatible;
+    public bool ShowApiKeyOption => AiProvider != AiProviderKind.AntigravityAcp;
+
+    partial void OnSelectedAiPresetChanged(AiProviderPreset value)
+    {
+        if (_suppressAiPresetSync) return;
+        AiProvider = value.Kind;
+    }
+
+    partial void OnAiProviderChanged(AiProviderKind oldValue, AiProviderKind newValue)
+    {
+        var oldPreset = AiProviderCatalog.GetPreset(oldValue);
+        var newPreset = AiProviderCatalog.GetPreset(newValue);
+
+        if (!_suppressAiPresetSync)
+        {
+            _suppressAiPresetSync = true;
+            SelectedAiPreset = newPreset;
+            _suppressAiPresetSync = false;
+
+            if (string.IsNullOrWhiteSpace(AiEndpointUrl) || AiEndpointUrl == oldPreset.DefaultEndpoint)
+                AiEndpointUrl = newPreset.DefaultEndpoint;
+
+            if (string.IsNullOrWhiteSpace(AiModelName) || AiModelName == oldPreset.DefaultModel)
+                AiModelName = newPreset.DefaultModel;
+        }
+
+        OnPropertyChanged(nameof(ShowAgyPathOption));
+        OnPropertyChanged(nameof(ShowByokOptions));
+        OnPropertyChanged(nameof(ShowEndpointOption));
+        OnPropertyChanged(nameof(ShowApiKeyOption));
+    }
 
     // --- Keymap Category ---
     public ObservableCollection<CommandDefinition> AllCommands { get; } = new();
@@ -278,11 +320,25 @@ public partial class SettingsModalViewModel : ViewModelBase
         ThemeMode = s.Theme.ThemeMode;
         AccentColorHex = s.Theme.AccentColorHex;
 
-        AiProvider = s.Ai.Provider;
+        _suppressAiPresetSync = true;
+        try
+        {
+            AiProvider = s.Ai.Provider;
+            SelectedAiPreset = AiProviderCatalog.GetPreset(s.Ai.Provider);
+        }
+        finally
+        {
+            _suppressAiPresetSync = false;
+        }
+
         AiEndpointUrl = s.Ai.EndpointUrl;
         AiModelName = s.Ai.ModelName;
         AiApiKey = s.Ai.ApiKey;
+        AiCustomAgyPath = s.Ai.CustomAgyPath;
         AiEnableGhostText = s.Ai.EnableGhostText;
+        AiEnableWorkspaceTools = s.Ai.EnableWorkspaceTools;
+        AiEnableAutoCompaction = s.Ai.EnableAutoCompaction;
+        AiMaxContextTokens = s.Ai.MaxContextTokens;
         LspEnabled = s.Lsp.Enabled;
 
         // Apply custom bindings
@@ -498,7 +554,11 @@ public partial class SettingsModalViewModel : ViewModelBase
                 EndpointUrl = AiEndpointUrl,
                 ModelName = AiModelName,
                 ApiKey = AiApiKey,
-                EnableGhostText = AiEnableGhostText
+                CustomAgyPath = AiCustomAgyPath,
+                EnableGhostText = AiEnableGhostText,
+                EnableWorkspaceTools = AiEnableWorkspaceTools,
+                EnableAutoCompaction = AiEnableAutoCompaction,
+                MaxContextTokens = Math.Max(2000, AiMaxContextTokens)
             },
             Lsp = new LspSettings
             {
@@ -559,11 +619,18 @@ public partial class SettingsModalViewModel : ViewModelBase
                 StatusFeedback = "Theme settings reset to defaults.";
                 break;
             case "AI":
+                _suppressAiPresetSync = true;
                 AiProvider = defaults.Ai.Provider;
+                SelectedAiPreset = AiProviderCatalog.GetPreset(defaults.Ai.Provider);
+                _suppressAiPresetSync = false;
                 AiEndpointUrl = defaults.Ai.EndpointUrl;
                 AiModelName = defaults.Ai.ModelName;
                 AiApiKey = defaults.Ai.ApiKey;
+                AiCustomAgyPath = defaults.Ai.CustomAgyPath;
                 AiEnableGhostText = defaults.Ai.EnableGhostText;
+                AiEnableWorkspaceTools = defaults.Ai.EnableWorkspaceTools;
+                AiEnableAutoCompaction = defaults.Ai.EnableAutoCompaction;
+                AiMaxContextTokens = defaults.Ai.MaxContextTokens;
                 LspEnabled = defaults.Lsp.Enabled;
                 StatusFeedback = "AI & LSP settings reset to defaults.";
                 break;

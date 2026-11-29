@@ -8,11 +8,13 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using AgduBugdu.App.ViewModels.Tools;
 using AgduBugdu.Core.Ai;
 using AgduBugdu.Core.Lsp;
 using AgduBugdu.Core.Tasks;
 using AgduBugdu.Infrastructure.Ai;
 using AgduBugdu.Infrastructure.Lsp;
+using Microsoft.Extensions.AI;
 using Xunit;
 
 namespace AgduBugdu.Tests;
@@ -153,55 +155,289 @@ public class Phase3UltimateEditorTests
     }
 
     [Fact]
-    public async Task AiService_AllProvidersFormatAndParseCorrectly()
+    public async Task AiService_MeaiPipeline_StreamingToolsCompactionAndValidation_Work()
     {
-        var handler = new RecordingHttpHandler();
-        using var ai = new AiService(handler);
+        // 1. Endpoint & validation checks across BYOK + Local + Antigravity providers
+        Assert.Equal("https://openrouter.ai/api/v1", ChatClientFactory.ResolveOpenAiEndpoint(new AiSettings { Provider = AiProviderKind.OpenRouter, EndpointUrl = "" }));
+        Assert.Equal("https://api.deepseek.com", ChatClientFactory.ResolveOpenAiEndpoint(new AiSettings { Provider = AiProviderKind.DeepSeek, EndpointUrl = "" }));
+        Assert.Contains("API key is required", ChatClientFactory.ValidateSettings(new AiSettings { Provider = AiProviderKind.Gemini, ModelName = "gemini-2.5-flash", ApiKey = "" }));
+        Assert.Contains("API key is required", ChatClientFactory.ValidateSettings(new AiSettings { Provider = AiProviderKind.OpenRouter, ModelName = "anthropic/claude-sonnet-4", ApiKey = "" }));
+        Assert.Null(ChatClientFactory.ValidateSettings(new AiSettings { Provider = AiProviderKind.Ollama, EndpointUrl = "http://localhost:11434", ModelName = "qwen2.5-coder:7b" }));
+        Assert.Null(ChatClientFactory.ValidateSettings(new AiSettings { Provider = AiProviderKind.AntigravityAcp }));
 
-        // 1. Ollama chat & model list
-        handler.NextResponse = "{\"message\":{\"content\":\"```csharp\\nreturn 42;\\n```\"}}";
-        var ollamaResp = await ai.EditCodeAsync(
-            new AiSettings { Provider = AiProviderKind.Ollama, EndpointUrl = "http://localhost:11434", ModelName = "qwen2.5" },
-            "test.cs", "return 0;", "return 42");
-        Assert.True(ollamaResp.Success);
-        Assert.Equal("return 42;", ollamaResp.Content);
-        Assert.EndsWith("/api/chat", handler.LastUri);
+        string wsDir = Path.Combine(Path.GetTempPath(), $"agdu_ai_ws_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(wsDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(wsDir, "Program.cs"), "// hello from workspace\nreturn 42;");
 
-        handler.NextResponse = "{\"models\":[{\"name\":\"qwen2.5-coder:7b\"},{\"name\":\"llama3.2\"}]}";
-        var (ok, models, _) = await ai.ListModelsAsync(new AiSettings { Provider = AiProviderKind.Ollama, EndpointUrl = "http://localhost:11434" });
-        Assert.True(ok);
-        Assert.Equal(2, models.Count);
+            var toolCallingClient = new RecordingChatClient(wsDir);
+            using var ai = new AiService(_ => toolCallingClient);
 
-        // 2. OpenAI-Compatible
-        handler.NextResponse = "{\"choices\":[{\"message\":{\"content\":\"openai reply\"}}]}";
-        var openAiResp = await ai.ChatAsync(
-            new AiSettings { Provider = AiProviderKind.OpenAiCompatible, EndpointUrl = "https://api.example.com", ModelName = "gpt-4o", ApiKey = "sk-test" },
-            new[] { new AiChatMessage { Role = "user", Content = "hi" } });
-        Assert.True(openAiResp.Success);
-        Assert.Equal("openai reply", openAiResp.Content);
-        Assert.Equal("Bearer sk-test", handler.LastAuthHeader);
+            // 2. Streaming + FunctionInvocation tool loop against WorkspaceAiTools
+            var streamedChunks = new List<string>();
+            var toolEvents = new List<string>();
+            var tools = new WorkspaceAiTools(() => wsDir).CreateTools();
 
-        // 3. Anthropic
-        handler.NextResponse = "{\"content\":[{\"text\":\"claude reply\"}]}";
-        var claudeResp = await ai.ChatAsync(
-            new AiSettings { Provider = AiProviderKind.Anthropic, ModelName = "claude-3-5-sonnet", ApiKey = "ant-key" },
-            new[] { new AiChatMessage { Role = "user", Content = "hi" } });
-        Assert.True(claudeResp.Success);
-        Assert.Equal("claude reply", claudeResp.Content);
+            var streamResp = await ai.ChatStreamAsync(
+                new AiSettings { Provider = AiProviderKind.OpenAi, ModelName = "gpt-4o", ApiKey = "sk-test", EnableWorkspaceTools = true, EnableAutoCompaction = false },
+                new[] { new AiChatMessage { Role = "user", Content = "Read Program.cs" } },
+                tools,
+                onTextDelta: delta => streamedChunks.Add(delta),
+                onToolStatus: status => toolEvents.Add(status));
 
-        // 4. Gemini (also validate missing key handling)
-        var missingKeyResp = await ai.ChatAsync(
-            new AiSettings { Provider = AiProviderKind.Gemini, ModelName = "gemini-2.5-flash", ApiKey = "" },
-            new[] { new AiChatMessage { Role = "user", Content = "hi" } });
-        Assert.False(missingKeyResp.Success);
-        Assert.Contains("API key is required", missingKeyResp.ErrorMessage);
+            Assert.True(streamResp.Success, streamResp.ErrorMessage);
+            Assert.Contains("42", streamResp.Content);
+            Assert.NotEmpty(streamedChunks);
+            Assert.Contains(toolCallingClient.ObservedToolResults, r => r.Contains("hello from workspace"));
 
-        handler.NextResponse = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"gemini reply\"}]}}]}";
-        var geminiResp = await ai.ChatAsync(
-            new AiSettings { Provider = AiProviderKind.Gemini, ModelName = "gemini-2.5-flash", ApiKey = "gem-key" },
-            new[] { new AiChatMessage { Role = "user", Content = "hi" } });
-        Assert.True(geminiResp.Success);
-        Assert.Equal("gemini reply", geminiResp.Content);
+            // 3. Inline edit strips markdown fences cleanly
+            var editResp = await ai.EditCodeAsync(
+                new AiSettings { Provider = AiProviderKind.DeepSeek, ModelName = "deepseek-chat", ApiKey = "ds-key" },
+                "test.cs", "return 0;", "return 42");
+            Assert.True(editResp.Success);
+            Assert.DoesNotContain("```", editResp.Content);
+
+            // 4. Context compaction reduces long history cleanly
+            var longHistory = new List<AiChatMessage>();
+            for (int i = 0; i < 16; i++)
+            {
+                longHistory.Add(new AiChatMessage { Role = i % 2 == 0 ? "user" : "assistant", Content = $"Message #{i} discussing codebase architecture and refactoring." });
+            }
+            var compacted = await ai.CompactHistoryAsync(
+                new AiSettings { Provider = AiProviderKind.OpenAi, ModelName = "gpt-4o", ApiKey = "sk-test", CompactionTargetMessages = 6 },
+                longHistory);
+            Assert.True(compacted.Count < longHistory.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(wsDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task TokenBudgetManager_And_WorkspaceAiTools_WorkSafely()
+    {
+        int tok = TokenBudgetManager.CountTokens("public static void Main(string[] args) { }", "gpt-4o");
+        Assert.InRange(tok, 5, 30);
+
+        var msgs = new[]
+        {
+            new AiChatMessage { Role = "user", Content = string.Concat(System.Linq.Enumerable.Repeat("public async Task<int> ComputeAsync(int x) => x + 1;\n", 180)) }
+        };
+        Assert.True(TokenBudgetManager.ShouldCompact(msgs, new AiSettings { EnableAutoCompaction = true, MaxContextTokens = 2048 }));
+        Assert.False(TokenBudgetManager.ShouldCompact(msgs, new AiSettings { EnableAutoCompaction = false, MaxContextTokens = 2048 }));
+
+        string wsDir = Path.Combine(Path.GetTempPath(), $"agdu_tools_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(wsDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(wsDir, "notes.txt"), "line1\nneedle target\nline3");
+            var tools = new WorkspaceAiTools(
+                () => wsDir,
+                () => new[]
+                {
+                    new LspDiagnostic
+                    {
+                        FilePath = "notes.txt",
+                        Severity = LspDiagnosticSeverity.Warning,
+                        Message = "Sample warning",
+                        Range = new LspRange { Start = new LspPosition { Line = 1, Character = 0 } }
+                    }
+                });
+
+            string readOk = await tools.ReadWorkspaceFileAsync("notes.txt", 1, 10);
+            Assert.Contains("needle target", readOk);
+
+            string traversalBlocked = await tools.ReadWorkspaceFileAsync("../../etc/passwd", 1, 10);
+            Assert.Contains("path escapes", traversalBlocked);
+
+            string files = tools.ListWorkspaceFiles();
+            Assert.Contains("notes.txt", files);
+
+            string search = await tools.SearchWorkspaceAsync("needle");
+            Assert.Contains("notes.txt:2", search);
+
+            string diags = tools.GetDiagnostics();
+            Assert.Contains("Sample warning", diags);
+        }
+        finally
+        {
+            try { Directory.Delete(wsDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task AntigravityAcpClient_FullNdjsonProtocolCycle_WorksOverStreams()
+    {
+        // CLI detection helpers
+        var missing = AntigravityAcpClient.DetectAgyInstallation(Path.Combine(Path.GetTempPath(), $"nonexistent_agy_{Guid.NewGuid():N}.exe"));
+        Assert.False(string.IsNullOrWhiteSpace(missing.PrimaryInstallCommand));
+        Assert.False(string.IsNullOrWhiteSpace(missing.SetupInstructions));
+
+        string fakeAgyFile = Path.GetTempFileName();
+        try
+        {
+            var detected = AntigravityAcpClient.DetectAgyInstallation(fakeAgyFile);
+            Assert.True(detected.IsInstalled);
+            Assert.Equal(Path.GetFullPath(fakeAgyFile), detected.ExecutablePath);
+        }
+        finally
+        {
+            try { File.Delete(fakeAgyFile); } catch { }
+        }
+
+        // Full NDJSON JSON-RPC 2.0 ACP handshake + streaming prompt + permission callback
+        using var c2a = new ChannelStream();
+        using var a2c = new ChannelStream();
+
+        var agentTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(c2a, Encoding.UTF8, leaveOpen: true);
+            using var writer = new StreamWriter(a2c, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+
+            while (true)
+            {
+                string? line = await reader.ReadLineAsync();
+                if (line == null) break;
+                if (string.IsNullOrWhiteSpace(line)) continue;
+
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                string method = root.TryGetProperty("method", out var m) ? m.GetString() ?? "" : "";
+                bool hasId = root.TryGetProperty("id", out var idElem);
+
+                if (method == "initialize" && hasId)
+                {
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        id = idElem.GetInt32(),
+                        result = new { protocolVersion = 1, agentInfo = new { name = "agy-test", title = "Antigravity CLI" } }
+                    }));
+                }
+                else if (method == "session/new" && hasId)
+                {
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        id = idElem.GetInt32(),
+                        result = new { sessionId = "sess_123" }
+                    }));
+                }
+                else if (method == "session/prompt" && hasId)
+                {
+                    int promptReqId = idElem.GetInt32();
+
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        method = "session/update",
+                        @params = new { update = new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text = "Analyzing file..." } } }
+                    }));
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        method = "session/update",
+                        @params = new { update = new { sessionUpdate = "tool_call", title = "read_file", status = "running" } }
+                    }));
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        id = 999,
+                        method = "session/request_permission",
+                        @params = new { options = new[] { new { optionId = "allow_once", kind = "allow_once" } } }
+                    }));
+
+                    // Wait for client's permission response line
+                    string? permLine = await reader.ReadLineAsync();
+                    Assert.NotNull(permLine);
+                    Assert.Contains("allow_once", permLine);
+
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        method = "session/update",
+                        @params = new { update = new { sessionUpdate = "agent_message_chunk", content = new { type = "text", text = "Hello from Antigravity!" } } }
+                    }));
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(new
+                    {
+                        jsonrpc = "2.0",
+                        id = promptReqId,
+                        result = new { stopReason = "end_turn" }
+                    }));
+                    break;
+                }
+            }
+        });
+
+        await using var client = new AntigravityAcpClient(a2c, c2a);
+        bool initOk = await client.InitializeAndStartSessionAsync(Environment.CurrentDirectory);
+        Assert.True(initOk);
+        Assert.Equal("Antigravity CLI", client.AgentTitle);
+        Assert.Equal("sess_123", client.ActiveSessionId);
+
+        var chunks = new List<string>();
+        var thoughts = new List<string>();
+        var tools = new List<string>();
+
+        using var promptTimeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var resp = await client.SendPromptAsync(
+            "Explain code",
+            onTextDelta: d => chunks.Add(d),
+            onThoughtDelta: t => thoughts.Add(t),
+            onToolEvent: e => tools.Add(e),
+            ct: promptTimeoutCts.Token);
+
+        Assert.True(resp.Success, resp.ErrorMessage);
+        Assert.Equal("Hello from Antigravity!", resp.Content);
+        Assert.Contains("Analyzing file...", thoughts);
+        Assert.Contains(tools, t => t.Contains("read_file"));
+
+        await agentTask.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task AiChatToolViewModel_AntigravityMissingAndReload_UpdatesSetupCard()
+    {
+        bool installed = false;
+        var settings = new AiSettings { Provider = AiProviderKind.AntigravityAcp };
+
+        using var vm = new AiChatToolViewModel(new AiService(_ => new RecordingChatClient(null)))
+        {
+            GetSettingsFunc = () => settings,
+            DetectAgyFunc = _ => installed
+                ? new AgyInstallStatus
+                {
+                    IsInstalled = true,
+                    ExecutablePath = @"C:\tools\agy.exe",
+                    StatusSummary = "Installed"
+                }
+                : new AgyInstallStatus
+                {
+                    IsInstalled = false,
+                    StatusSummary = "Not installed",
+                    PrimaryInstallCommand = "winget install -e --id Google.AntigravityCLI",
+                    AlternateInstallCommand = "irm https://antigravity.google/cli/install.ps1 | iex",
+                    SetupInstructions = "Install and run agy."
+                }
+        };
+
+        vm.RefreshProviderBadge();
+        Assert.True(vm.IsAntigravityMode);
+        Assert.True(vm.ShowAntigravitySetupCard);
+        Assert.Contains("Not Detected", vm.ProviderSummary);
+
+        // Reload while still missing keeps card visible with updated headline
+        await vm.ReloadAntigravityCommand.ExecuteAsync(null);
+        Assert.True(vm.ShowAntigravitySetupCard);
+        Assert.Contains("Still Not Found", vm.AgySetupHeadline);
+
+        // Once CLI is detected, RefreshProviderBadge clears the missing card cleanly
+        installed = true;
+        vm.RefreshProviderBadge();
+        Assert.False(vm.ShowAntigravitySetupCard);
+        Assert.Contains("Ready", vm.ProviderSummary);
     }
 
     [Fact]
@@ -238,21 +474,63 @@ public class Phase3UltimateEditorTests
         }
     }
 
-    private sealed class RecordingHttpHandler : HttpMessageHandler
+    private sealed class RecordingChatClient : IChatClient
     {
-        public string NextResponse { get; set; } = "{}";
-        public string LastUri { get; private set; } = string.Empty;
-        public string? LastAuthHeader { get; private set; }
+        private readonly string? _workspaceDir;
+        public List<string> ObservedToolResults { get; } = new();
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public RecordingChatClient(string? workspaceDir)
         {
-            LastUri = request.RequestUri?.ToString() ?? string.Empty;
-            LastAuthHeader = request.Headers.Authorization?.ToString();
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(NextResponse, Encoding.UTF8, "application/json")
-            });
+            _workspaceDir = workspaceDir;
         }
+
+        public ChatClientMetadata Metadata => new("recording-test");
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "```csharp\nreturn 42;\n```")));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+
+            bool sawToolResult = false;
+            foreach (var msg in messages)
+            {
+                foreach (var item in msg.Contents)
+                {
+                    if (item is FunctionResultContent frc)
+                    {
+                        sawToolResult = true;
+                        ObservedToolResults.Add(frc.Result?.ToString() ?? string.Empty);
+                    }
+                }
+            }
+
+            if (!sawToolResult && options?.Tools != null && options.Tools.Count > 0 && _workspaceDir != null)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, new AIContent[]
+                {
+                    new FunctionCallContent("call_1", "read_workspace_file", new Dictionary<string, object?>
+                    {
+                        ["relativePath"] = "Program.cs",
+                        ["startLine"] = 1,
+                        ["maxLines"] = 20
+                    })
+                });
+                yield break;
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "Workspace file returns ");
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "42.");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
     }
 
     private static async Task<string?> ReadLspFrameAsync(Stream stream)

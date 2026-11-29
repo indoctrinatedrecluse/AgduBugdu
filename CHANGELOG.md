@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## 🚀 [1.7.1] - 2026-11-29
+
+### 🤖 Upgraded AI Assistant Engine & Providers
+- **📦 Package-Backed AI Orchestration**: Rebuilt `AiService`, `ChatClientFactory`, `TokenBudgetManager`, and `WorkspaceAiTools` on top of official .NET 8 AI frameworks (`Microsoft.Extensions.AI` 11.0.1, `Microsoft.ML.Tokenizers` 3.0.0 with `o200k_base`/`cl100k_base`, `OpenAI`, `Google.GenAI`, `Anthropic.SDK`, and `OllamaSharp`) for streaming chat completions, standardized tool schemas, BPE token budgeting, and context compaction.
+- **🌐 Expanded BYOK & Local Support**: Added preset support for **OpenAI**, **Google AI Studio / Gemini**, **OpenRouter**, **DeepSeek**, **Anthropic Claude**, **Ollama**, and **Custom OpenAI-Compatible** endpoints with quick switching directly from the AI Assistant dock header and conditional provider configuration in **Settings -> AI & LSP**.
+- **⚡ Agentic Workspace Tools & Context Compaction**: Exposed scoped read-only workspace tools (`read_workspace_file`, `list_workspace_files`, `search_workspace`, `get_active_diagnostics`) via `AIFunctionFactory`, live BPE token budget tracking, and manual (`⚡ Compact`) + automatic conversation summarization via `SummarizingChatReducer`.
+
+### ✨ Google Antigravity (`agy acp`) Subscription Mode
+- **🔌 Native `agy acp` Client**: Added `AntigravityAcpClient` speaking NDJSON JSON-RPC 2.0 over stdio (`initialize`, `session/new`, `session/prompt`, `session/update`, and `session/request_permission`) so signed-in Google Antigravity CLI subscribers can use Antigravity directly inside AgduBugdu.
+- **🧭 Guided CLI Detection & Reload Card**: Added automatic `agy` detection; when `agy` is missing or unauthenticated, the AI panel renders a themed setup/error card with OS-specific install commands, copy-to-clipboard actions, sign-in instructions, a BYOK fallback shortcut, and a **↻ Reload Antigravity** button to re-detect and connect without restarting the editor.
+
+---
+
 ## 🚀 [1.7.0] - 2026-11-29
 
 ### ⚡ Resilience, Text Power Tools & REPL

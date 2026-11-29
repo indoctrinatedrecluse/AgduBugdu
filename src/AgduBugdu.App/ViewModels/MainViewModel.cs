@@ -1667,7 +1667,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (_dockFactory.AiChatTool != null)
         {
             _dockFactory.AiChatTool.GetSettingsFunc = () => _settingsService.CurrentSettings.Ai;
+            _dockFactory.AiChatTool.SaveSettingsAction = aiSettings =>
+            {
+                _settingsService.CurrentSettings.Ai = aiSettings.Clone();
+                _settingsService.SaveSettings(_settingsService.CurrentSettings);
+            };
             _dockFactory.AiChatTool.GetWorkspaceRootFunc = () => _workspaceService.CurrentDirectory;
+            _dockFactory.AiChatTool.GetDiagnosticsFunc = () => _lspManager.GetAllDiagnostics();
             _dockFactory.AiChatTool.GetActiveDocumentContextFunc = () =>
             {
                 var d = GetActiveEditorDocument();

@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AgduBugdu.App.ViewModels"
              xmlns:km="using:AgduBugdu.Core.Keymap"
+             xmlns:ai="using:AgduBugdu.Core.Ai"
              x:Class="AgduBugdu.App.Views.SettingsModalView"
              x:DataType="vm:SettingsModalViewModel"
              IsVisible="{Binding IsVisible}">
@@ -272,42 +273,68 @@
                                 </StackPanel>
 
                                 <!-- AI & LSP PANEL CONTENT -->
-                                <StackPanel Spacing="14" IsVisible="{Binding $parent[Grid].((vm:SettingsModalViewModel)DataContext).ActiveCategory, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='AI'}">
+                                <StackPanel Spacing="12" IsVisible="{Binding $parent[Grid].((vm:SettingsModalViewModel)DataContext).ActiveCategory, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='AI'}">
                                     <CheckBox IsChecked="{Binding LspEnabled, Mode=TwoWay}" Content="Enable Language Server Protocol (LSP) Intelligence (F12, F2, Diagnostics)" Foreground="#D4D4D8" FontSize="12" />
                                     <Separator Background="#27272A" />
 
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="AI Provider" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
                                         <ComboBox ItemsSource="{Binding AvailableAiProviders}"
-                                                  SelectedItem="{Binding AiProvider, Mode=TwoWay}"
+                                                  SelectedItem="{Binding SelectedAiPreset, Mode=TwoWay}"
                                                   HorizontalAlignment="Stretch"
                                                   Background="#27272A"
-                                                  BorderBrush="#3F3F46" />
+                                                  BorderBrush="#3F3F46">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="ai:AiProviderPreset">
+                                                    <TextBlock Text="{Binding DisplayName}" FontSize="12" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
                                     </StackPanel>
 
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="Endpoint URL (for Ollama / OpenAI-Compatible)" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
+                                    <!-- Antigravity CLI Option -->
+                                    <StackPanel Spacing="4" IsVisible="{Binding ShowAgyPathOption}">
+                                        <TextBlock Text="Custom `agy` CLI Path (optional — leave blank for auto-detection)" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
+                                        <TextBox Text="{Binding AiCustomAgyPath, Mode=TwoWay}"
+                                                 Watermark="Auto-detected from PATH / default Antigravity install folder"
+                                                 FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
+                                        <TextBlock Text="Antigravity subscription mode communicates over `agy acp` using your signed-in local Antigravity CLI."
+                                                   FontSize="11" Foreground="#A78BFA" TextWrapping="Wrap" />
+                                    </StackPanel>
+
+                                    <!-- BYOK / Local Provider Options -->
+                                    <StackPanel Spacing="4" IsVisible="{Binding ShowEndpointOption}">
+                                        <TextBlock Text="Endpoint URL" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
                                         <TextBox Text="{Binding AiEndpointUrl, Mode=TwoWay}"
-                                                 Watermark="http://localhost:11434"
+                                                 Watermark="https://api.openai.com/v1 or http://localhost:11434"
                                                  FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
                                     </StackPanel>
 
-                                    <StackPanel Spacing="4">
+                                    <StackPanel Spacing="4" IsVisible="{Binding ShowByokOptions}">
                                         <Grid ColumnDefinitions="*,Auto">
                                             <TextBlock Grid.Column="0" Text="Model Name" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" VerticalAlignment="Center" />
                                             <Button Grid.Column="1" Content="Fetch Models" Command="{Binding FetchAiModelsCommand}" FontSize="11" Padding="8,3" Background="#3F3F46" Foreground="#FFFFFF" CornerRadius="4" />
                                         </Grid>
                                         <TextBox Text="{Binding AiModelName, Mode=TwoWay}"
-                                                 Watermark="e.g. qwen2.5-coder:7b, gpt-4o, claude-3-5-sonnet-latest, gemini-2.5-flash"
+                                                 Watermark="e.g. gpt-4o, gemini-2.5-flash, anthropic/claude-sonnet-4, deepseek-chat, qwen2.5-coder:7b"
                                                  FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
                                     </StackPanel>
 
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="API Key (Required for Cloud Providers)" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
+                                    <StackPanel Spacing="4" IsVisible="{Binding ShowApiKeyOption}">
+                                        <TextBlock Text="API Key (Required for Cloud Providers; optional for Ollama/Local)" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
                                         <TextBox Text="{Binding AiApiKey, Mode=TwoWay}"
                                                  PasswordChar="•"
-                                                 Watermark="sk-... / AIza..."
+                                                 Watermark="sk-... / AIza... / sk-or-... / sk-ant-..."
                                                  FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="6" IsVisible="{Binding ShowByokOptions}">
+                                        <CheckBox IsChecked="{Binding AiEnableWorkspaceTools, Mode=TwoWay}" Content="Enable Agentic Workspace Tools (read files, list directory, search workspace, read diagnostics)" Foreground="#D4D4D8" FontSize="12" />
+                                        <CheckBox IsChecked="{Binding AiEnableAutoCompaction, Mode=TwoWay}" Content="Enable Automatic History Compaction (Microsoft.Extensions.AI SummarizingChatReducer)" Foreground="#D4D4D8" FontSize="12" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="Context Token Budget:" FontSize="12" Foreground="#D4D4D8" VerticalAlignment="Center" />
+                                            <NumericUpDown Value="{Binding AiMaxContextTokens, Mode=TwoWay}" Minimum="4000" Maximum="256000" Increment="4000" FormatString="N0" Width="130" Background="#27272A" Foreground="#E2E8F0" />
+                                        </StackPanel>
                                     </StackPanel>
 
                                     <CheckBox IsChecked="{Binding AiEnableGhostText, Mode=TwoWay}" Content="Enable Inline Ghost-Text Autocomplete (or press Alt+\ on demand)" Foreground="#D4D4D8" FontSize="12" />

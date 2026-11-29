@@ -1,78 +1,151 @@
 using System;
+using System.ClientModel;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Text;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AgduBugdu.Core.Ai;
+using Microsoft.Extensions.AI;
+using OllamaSharp;
+using OpenAI;
 
 namespace AgduBugdu.Infrastructure.Ai;
 
 /// <summary>
-/// Real multi-provider AI client supporting local Ollama, OpenAI-compatible endpoints,
-/// Anthropic Claude, and Google Gemini REST APIs. Never returns fabricated placeholder answers.
+/// Clean AI orchestration service powered by Microsoft.Extensions.AI (IChatClient),
+/// Microsoft.ML.Tokenizers, official provider SDKs (OpenAI, Google.GenAI, Anthropic.SDK, OllamaSharp),
+/// and ChatClientBuilder middleware (SummarizingChatReducer compaction + FunctionInvocation).
 /// </summary>
 public sealed class AiService : IAiService
 {
-    private readonly HttpClient _http;
-    private readonly bool _ownsClient;
+    private readonly Func<AiSettings, IChatClient>? _testClientFactory;
 
-    public AiService(HttpMessageHandler? handler = null)
+    public AiService(Func<AiSettings, IChatClient>? testClientFactory = null)
     {
-        if (handler != null)
-        {
-            _http = new HttpClient(handler, disposeHandler: false);
-            _ownsClient = true;
-        }
-        else
-        {
-            _http = new HttpClient();
-            _ownsClient = true;
-        }
-        _http.Timeout = TimeSpan.FromSeconds(45);
+        _testClientFactory = testClientFactory;
     }
 
-    public async Task<AiResponse> ChatAsync(AiSettings settings, IReadOnlyList<AiChatMessage> messages, CancellationToken ct = default)
+    public int CountTokens(string text, string? modelId = null)
+        => TokenBudgetManager.CountTokens(text, modelId);
+
+    public async Task<AiResponse> ChatAsync(
+        AiSettings settings,
+        IReadOnlyList<AiChatMessage> messages,
+        IList<AITool>? tools = null,
+        CancellationToken ct = default)
+    {
+        return await ChatStreamAsync(settings, messages, tools, null, null, null, ct).ConfigureAwait(false);
+    }
+
+    public async Task<AiResponse> ChatStreamAsync(
+        AiSettings settings,
+        IReadOnlyList<AiChatMessage> messages,
+        IList<AITool>? tools = null,
+        Action<string>? onTextDelta = null,
+        Action<string>? onThoughtDelta = null,
+        Action<string>? onToolStatus = null,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (messages == null || messages.Count == 0)
             return new AiResponse { Success = false, ErrorMessage = "No messages supplied." };
 
-        string? validationError = ValidateSettings(settings);
+        string? validationError = ChatClientFactory.ValidateSettings(settings);
         if (validationError != null)
             return new AiResponse { Success = false, ErrorMessage = validationError };
 
+        IChatClient? innerOverride = _testClientFactory?.Invoke(settings);
+        bool hasTools = settings.EnableWorkspaceTools && tools != null && tools.Count > 0;
+
+        using IChatClient client = ChatClientFactory.CreatePipelineClient(
+            settings,
+            innerOverride,
+            enableTools: hasTools,
+            enableCompaction: settings.EnableAutoCompaction);
+
+        var chatMessages = ToMeaiMessages(messages);
+        var options = BuildChatOptions(settings, hasTools ? tools : null);
+
+        var textBuilder = new StringBuilder();
+        long inTokens = 0;
+        long outTokens = 0;
+
         try
         {
-            return settings.Provider switch
+            await foreach (var update in client.GetStreamingResponseAsync(chatMessages, options, ct).ConfigureAwait(false))
             {
-                AiProviderKind.Ollama => await SendOllamaChatAsync(settings, messages, ct).ConfigureAwait(false),
-                AiProviderKind.OpenAiCompatible => await SendOpenAiChatAsync(settings, messages, ct).ConfigureAwait(false),
-                AiProviderKind.Anthropic => await SendAnthropicChatAsync(settings, messages, ct).ConfigureAwait(false),
-                AiProviderKind.Gemini => await SendGeminiChatAsync(settings, messages, ct).ConfigureAwait(false),
-                _ => new AiResponse { Success = false, ErrorMessage = $"Unsupported provider: {settings.Provider}" }
+                if (!string.IsNullOrEmpty(update.Text))
+                {
+                    textBuilder.Append(update.Text);
+                    onTextDelta?.Invoke(update.Text);
+                }
+
+                foreach (var content in update.Contents)
+                {
+                    switch (content)
+                    {
+                        case TextReasoningContent reasoning when !string.IsNullOrEmpty(reasoning.Text):
+                            onThoughtDelta?.Invoke(reasoning.Text);
+                            break;
+                        case FunctionCallContent fc:
+                            onToolStatus?.Invoke($"Running tool: {fc.Name}");
+                            break;
+                        case FunctionResultContent fr:
+                            onToolStatus?.Invoke($"Completed tool ({fr.CallId})");
+                            break;
+                        case UsageContent usage:
+                            inTokens += usage.Details.InputTokenCount ?? 0;
+                            outTokens += usage.Details.OutputTokenCount ?? 0;
+                            break;
+                    }
+                }
+            }
+
+            string finalText = textBuilder.ToString();
+            if (inTokens == 0)
+                inTokens = TokenBudgetManager.CountConversationTokens(messages, settings.ModelName);
+            if (outTokens == 0 && finalText.Length > 0)
+                outTokens = TokenBudgetManager.CountTokens(finalText, settings.ModelName);
+
+            return new AiResponse
+            {
+                Success = true,
+                Content = finalText,
+                ModelUsed = settings.ModelName,
+                InputTokens = inTokens,
+                OutputTokens = outTokens
             };
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
-            return new AiResponse { Success = false, ErrorMessage = "AI request timed out or was cancelled." };
-        }
-        catch (HttpRequestException ex)
-        {
-            return new AiResponse { Success = false, ErrorMessage = $"Connection failed ({settings.Provider}): {ex.Message}" };
+            return new AiResponse { Success = false, ErrorMessage = "AI request was cancelled or timed out." };
         }
         catch (Exception ex)
         {
-            return new AiResponse { Success = false, ErrorMessage = $"AI request error: {ex.Message}" };
+            return new AiResponse
+            {
+                Success = false,
+                ErrorMessage = $"{settings.Provider} error: {ex.Message}"
+            };
         }
     }
 
-    public async Task<AiResponse> CompleteInlineAsync(AiSettings settings, string filePath, string prefixText, string suffixText, CancellationToken ct = default)
+    public async Task<AiResponse> CompleteInlineAsync(
+        AiSettings settings,
+        string filePath,
+        string prefixText,
+        string suffixText,
+        CancellationToken ct = default)
     {
+        string? validationError = ChatClientFactory.ValidateSettings(settings);
+        if (validationError != null)
+            return new AiResponse { Success = false, ErrorMessage = validationError };
+
+        if (settings.Provider == AiProviderKind.AntigravityAcp)
+            return new AiResponse { Success = false, ErrorMessage = "Inline ghost autocomplete requires a configured BYOK or local Ollama model in Settings → AI & LSP." };
+
         string ext = string.IsNullOrEmpty(filePath) ? ".txt" : Path.GetExtension(filePath);
         string trimmedPrefix = prefixText.Length > 2000 ? prefixText.Substring(prefixText.Length - 2000) : prefixText;
         string trimmedSuffix = suffixText.Length > 600 ? suffixText.Substring(0, 600) : suffixText;
@@ -91,7 +164,11 @@ public sealed class AiService : IAiService
             }
         };
 
-        var resp = await ChatAsync(settings, msgs, ct).ConfigureAwait(false);
+        var noToolsSettings = settings.Clone();
+        noToolsSettings.EnableWorkspaceTools = false;
+        noToolsSettings.EnableAutoCompaction = false;
+
+        var resp = await ChatAsync(noToolsSettings, msgs, null, ct).ConfigureAwait(false);
         if (resp.Success)
         {
             resp.Content = StripMarkdownCodeFences(resp.Content);
@@ -99,8 +176,20 @@ public sealed class AiService : IAiService
         return resp;
     }
 
-    public async Task<AiResponse> EditCodeAsync(AiSettings settings, string filePath, string selectedCode, string instruction, CancellationToken ct = default)
+    public async Task<AiResponse> EditCodeAsync(
+        AiSettings settings,
+        string filePath,
+        string selectedCode,
+        string instruction,
+        CancellationToken ct = default)
     {
+        string? validationError = ChatClientFactory.ValidateSettings(settings);
+        if (validationError != null)
+            return new AiResponse { Success = false, ErrorMessage = validationError };
+
+        if (settings.Provider == AiProviderKind.AntigravityAcp)
+            return new AiResponse { Success = false, ErrorMessage = "Inline Ctrl+K code edit requires a configured BYOK or local Ollama model in Settings → AI & LSP." };
+
         string ext = string.IsNullOrEmpty(filePath) ? ".txt" : Path.GetExtension(filePath);
         var msgs = new List<AiChatMessage>
         {
@@ -116,7 +205,11 @@ public sealed class AiService : IAiService
             }
         };
 
-        var resp = await ChatAsync(settings, msgs, ct).ConfigureAwait(false);
+        var noToolsSettings = settings.Clone();
+        noToolsSettings.EnableWorkspaceTools = false;
+        noToolsSettings.EnableAutoCompaction = false;
+
+        var resp = await ChatAsync(noToolsSettings, msgs, null, ct).ConfigureAwait(false);
         if (resp.Success)
         {
             resp.Content = StripMarkdownCodeFences(resp.Content);
@@ -124,52 +217,87 @@ public sealed class AiService : IAiService
         return resp;
     }
 
-    public async Task<(bool Success, List<string> Models, string? ErrorMessage)> ListModelsAsync(AiSettings settings, CancellationToken ct = default)
+    public async Task<List<AiChatMessage>> CompactHistoryAsync(
+        AiSettings settings,
+        IReadOnlyList<AiChatMessage> messages,
+        CancellationToken ct = default)
+    {
+        if (messages.Count <= 4)
+            return messages.ToList();
+
+        string? validationError = ChatClientFactory.ValidateSettings(settings);
+        if (validationError != null || settings.Provider == AiProviderKind.AntigravityAcp)
+        {
+            // Fallback structural reducer when no BYOK LLM is available for summarization
+            var countReducer = new MessageCountingChatReducer(Math.Max(4, settings.CompactionTargetMessages));
+            var reduced = await countReducer.ReduceAsync(ToMeaiMessages(messages), ct).ConfigureAwait(false);
+            return FromMeaiMessages(reduced);
+        }
+
+        try
+        {
+            IChatClient raw = _testClientFactory?.Invoke(settings) ?? ChatClientFactory.CreateInnerClient(settings);
+            int target = Math.Max(4, settings.CompactionTargetMessages);
+            IChatReducer reducer = new SummarizingChatReducer(raw, target, target + 2);
+            var reduced = await reducer.ReduceAsync(ToMeaiMessages(messages), ct).ConfigureAwait(false);
+            return FromMeaiMessages(reduced);
+        }
+        catch
+        {
+            var fallback = new MessageCountingChatReducer(Math.Max(4, settings.CompactionTargetMessages));
+            var reduced = await fallback.ReduceAsync(ToMeaiMessages(messages), ct).ConfigureAwait(false);
+            return FromMeaiMessages(reduced);
+        }
+    }
+
+    public async Task<(bool Success, List<string> Models, string? ErrorMessage)> ListModelsAsync(
+        AiSettings settings,
+        CancellationToken ct = default)
     {
         var models = new List<string>();
         try
         {
             if (settings.Provider == AiProviderKind.Ollama)
             {
-                string baseUrl = settings.EndpointUrl.TrimEnd('/');
-                using var resp = await _http.GetAsync($"{baseUrl}/api/tags", ct).ConfigureAwait(false);
-                string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode)
-                    return (false, models, $"Ollama returned HTTP {(int)resp.StatusCode}: {body}");
-
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.TryGetProperty("models", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                string endpoint = string.IsNullOrWhiteSpace(settings.EndpointUrl) ? "http://localhost:11434" : settings.EndpointUrl.Trim();
+                using var ollama = new OllamaApiClient(new Uri(endpoint));
+                var localModels = await ollama.ListLocalModelsAsync(ct).ConfigureAwait(false);
+                foreach (var m in localModels)
                 {
-                    foreach (var m in arr.EnumerateArray())
-                    {
-                        if (m.TryGetProperty("name", out var n) && n.GetString() is string name)
-                            models.Add(name);
-                    }
+                    if (!string.IsNullOrWhiteSpace(m.Name)) models.Add(m.Name);
                 }
                 return (true, models, null);
             }
 
-            if (settings.Provider == AiProviderKind.OpenAiCompatible)
+            if (settings.Provider is AiProviderKind.OpenAi or AiProviderKind.OpenRouter or AiProviderKind.DeepSeek or AiProviderKind.OpenAiCompatible)
             {
-                string baseUrl = settings.EndpointUrl.TrimEnd('/');
-                using var req = new HttpRequestMessage(HttpMethod.Get, $"{baseUrl}/v1/models");
-                if (!string.IsNullOrWhiteSpace(settings.ApiKey))
-                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey);
-
-                using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-                string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (!resp.IsSuccessStatusCode)
-                    return (false, models, $"HTTP {(int)resp.StatusCode}: {body}");
-
-                using var doc = JsonDocument.Parse(body);
-                if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                string endpoint = ChatClientFactory.ResolveOpenAiEndpoint(settings);
+                string key = string.IsNullOrWhiteSpace(settings.ApiKey) ? "no-key" : settings.ApiKey.Trim();
+                var openAi = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
+                var modelClient = openAi.GetOpenAIModelClient();
+                var result = await modelClient.GetModelsAsync(ct).ConfigureAwait(false);
+                foreach (var m in result.Value.Take(60))
                 {
-                    foreach (var m in arr.EnumerateArray())
-                    {
-                        if (m.TryGetProperty("id", out var id) && id.GetString() is string name)
-                            models.Add(name);
-                    }
+                    if (!string.IsNullOrWhiteSpace(m.Id)) models.Add(m.Id);
                 }
+                return (true, models, null);
+            }
+
+            if (settings.Provider == AiProviderKind.Gemini)
+            {
+                models.AddRange(new[] { "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash" });
+                return (true, models, null);
+            }
+
+            if (settings.Provider == AiProviderKind.Anthropic)
+            {
+                models.AddRange(new[] { "claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest" });
+                return (true, models, null);
+            }
+
+            if (settings.Provider == AiProviderKind.AntigravityAcp)
+            {
+                models.Add("Antigravity Default");
                 return (true, models, null);
             }
 
@@ -177,180 +305,52 @@ public sealed class AiService : IAiService
         }
         catch (Exception ex)
         {
-            return (false, models, $"Unable to query models: {ex.Message}");
+            return (false, models, $"Unable to fetch models from {settings.Provider}: {ex.Message}");
         }
     }
 
-    private static string? ValidateSettings(AiSettings settings)
+    private static List<ChatMessage> ToMeaiMessages(IReadOnlyList<AiChatMessage> messages)
     {
-        if (string.IsNullOrWhiteSpace(settings.ModelName))
-            return "Model name is empty. Configure it in Settings → AI Assistant.";
-
-        if (settings.Provider is AiProviderKind.Ollama or AiProviderKind.OpenAiCompatible)
+        var list = new List<ChatMessage>(messages.Count);
+        foreach (var m in messages)
         {
-            if (string.IsNullOrWhiteSpace(settings.EndpointUrl))
-                return "Endpoint URL is empty. Configure it in Settings → AI Assistant.";
-        }
-
-        if (settings.Provider is AiProviderKind.Anthropic or AiProviderKind.Gemini)
-        {
-            if (string.IsNullOrWhiteSpace(settings.ApiKey))
-                return $"API key is required for {settings.Provider}. Set it in Settings → AI Assistant.";
-        }
-
-        return null;
-    }
-
-    private async Task<AiResponse> SendOllamaChatAsync(AiSettings settings, IReadOnlyList<AiChatMessage> messages, CancellationToken ct)
-    {
-        string url = $"{settings.EndpointUrl.TrimEnd('/')}/api/chat";
-        var payload = new
-        {
-            model = settings.ModelName,
-            stream = false,
-            options = new { temperature = settings.Temperature },
-            messages = messages.Select(m => new { role = m.Role.ToLowerInvariant(), content = m.Content }).ToArray()
-        };
-
-        string body = await PostJsonAsync(url, payload, null, ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("message", out var msgObj) && msgObj.TryGetProperty("content", out var contentProp))
-        {
-            return new AiResponse { Success = true, Content = contentProp.GetString() ?? string.Empty, ModelUsed = settings.ModelName };
-        }
-        return new AiResponse { Success = false, ErrorMessage = "Unexpected Ollama response format." };
-    }
-
-    private async Task<AiResponse> SendOpenAiChatAsync(AiSettings settings, IReadOnlyList<AiChatMessage> messages, CancellationToken ct)
-    {
-        string baseUrl = settings.EndpointUrl.TrimEnd('/');
-        string url = baseUrl.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
-            ? $"{baseUrl}/chat/completions"
-            : $"{baseUrl}/v1/chat/completions";
-
-        var payload = new
-        {
-            model = settings.ModelName,
-            temperature = settings.Temperature,
-            messages = messages.Select(m => new { role = m.Role.ToLowerInvariant(), content = m.Content }).ToArray()
-        };
-
-        string body = await PostJsonAsync(url, payload, req =>
-        {
-            if (!string.IsNullOrWhiteSpace(settings.ApiKey))
-                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.ApiKey);
-        }, ct).ConfigureAwait(false);
-
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("choices", out var choices) &&
-            choices.ValueKind == JsonValueKind.Array &&
-            choices.GetArrayLength() > 0)
-        {
-            var first = choices[0];
-            if (first.TryGetProperty("message", out var msgObj) && msgObj.TryGetProperty("content", out var contentProp))
+            var role = m.Role.ToLowerInvariant() switch
             {
-                return new AiResponse { Success = true, Content = contentProp.GetString() ?? string.Empty, ModelUsed = settings.ModelName };
-            }
+                "system" => ChatRole.System,
+                "assistant" => ChatRole.Assistant,
+                _ => ChatRole.User
+            };
+            list.Add(new ChatMessage(role, m.Content));
         }
-        return new AiResponse { Success = false, ErrorMessage = "Unexpected OpenAI response format." };
+        return list;
     }
 
-    private async Task<AiResponse> SendAnthropicChatAsync(AiSettings settings, IReadOnlyList<AiChatMessage> messages, CancellationToken ct)
+    private static List<AiChatMessage> FromMeaiMessages(IEnumerable<ChatMessage> messages)
     {
-        string url = string.IsNullOrWhiteSpace(settings.EndpointUrl)
-            ? "https://api.anthropic.com/v1/messages"
-            : $"{settings.EndpointUrl.TrimEnd('/')}/v1/messages";
-
-        string systemText = string.Join("\n", messages.Where(m => m.Role.Equals("system", StringComparison.OrdinalIgnoreCase)).Select(m => m.Content));
-        var nonSystem = messages.Where(m => !m.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
-            .Select(m => new { role = m.IsUser ? "user" : "assistant", content = m.Content })
-            .ToArray();
-
-        var payload = new
+        var list = new List<AiChatMessage>();
+        foreach (var m in messages)
         {
-            model = settings.ModelName,
-            max_tokens = 2048,
-            temperature = settings.Temperature,
-            system = string.IsNullOrEmpty(systemText) ? null : systemText,
-            messages = nonSystem
-        };
-
-        string body = await PostJsonAsync(url, payload, req =>
-        {
-            req.Headers.Add("x-api-key", settings.ApiKey);
-            req.Headers.Add("anthropic-version", "2023-06-01");
-        }, ct).ConfigureAwait(false);
-
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("content", out var contentArr) &&
-            contentArr.ValueKind == JsonValueKind.Array &&
-            contentArr.GetArrayLength() > 0 &&
-            contentArr[0].TryGetProperty("text", out var textProp))
-        {
-            return new AiResponse { Success = true, Content = textProp.GetString() ?? string.Empty, ModelUsed = settings.ModelName };
+            string role = m.Role == ChatRole.System ? "system"
+                : m.Role == ChatRole.Assistant ? "assistant"
+                : "user";
+            list.Add(new AiChatMessage { Role = role, Content = m.Text ?? string.Empty });
         }
-        return new AiResponse { Success = false, ErrorMessage = "Unexpected Anthropic response format." };
+        return list;
     }
 
-    private async Task<AiResponse> SendGeminiChatAsync(AiSettings settings, IReadOnlyList<AiChatMessage> messages, CancellationToken ct)
+    private static ChatOptions BuildChatOptions(AiSettings settings, IList<AITool>? tools)
     {
-        string baseUrl = string.IsNullOrWhiteSpace(settings.EndpointUrl)
-            ? "https://generativelanguage.googleapis.com"
-            : settings.EndpointUrl.TrimEnd('/');
-        string url = $"{baseUrl}/v1beta/models/{Uri.EscapeDataString(settings.ModelName)}:generateContent?key={Uri.EscapeDataString(settings.ApiKey)}";
-
-        string systemText = string.Join("\n", messages.Where(m => m.Role.Equals("system", StringComparison.OrdinalIgnoreCase)).Select(m => m.Content));
-        var contents = messages.Where(m => !m.Role.Equals("system", StringComparison.OrdinalIgnoreCase))
-            .Select(m => new
-            {
-                role = m.IsUser ? "user" : "model",
-                parts = new[] { new { text = m.Content } }
-            })
-            .ToArray();
-
-        var payload = new
+        var options = new ChatOptions
         {
-            systemInstruction = string.IsNullOrEmpty(systemText) ? null : new { parts = new[] { new { text = systemText } } },
-            contents,
-            generationConfig = new { temperature = settings.Temperature }
+            ModelId = settings.ModelName,
+            Temperature = (float)settings.Temperature
         };
 
-        string body = await PostJsonAsync(url, payload, null, ct).ConfigureAwait(false);
-        using var doc = JsonDocument.Parse(body);
-        if (doc.RootElement.TryGetProperty("candidates", out var cands) &&
-            cands.ValueKind == JsonValueKind.Array &&
-            cands.GetArrayLength() > 0 &&
-            cands[0].TryGetProperty("content", out var contentObj) &&
-            contentObj.TryGetProperty("parts", out var parts) &&
-            parts.ValueKind == JsonValueKind.Array &&
-            parts.GetArrayLength() > 0 &&
-            parts[0].TryGetProperty("text", out var textProp))
+        if (tools != null && tools.Count > 0)
         {
-            return new AiResponse { Success = true, Content = textProp.GetString() ?? string.Empty, ModelUsed = settings.ModelName };
+            options.Tools = tools;
         }
-        return new AiResponse { Success = false, ErrorMessage = "Unexpected Gemini response format." };
-    }
-
-    private async Task<string> PostJsonAsync(string url, object payload, Action<HttpRequestMessage>? configureHeaders, CancellationToken ct)
-    {
-        string json = JsonSerializer.Serialize(payload, new JsonSerializerOptions
-        {
-            DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
-        });
-
-        using var req = new HttpRequestMessage(HttpMethod.Post, url)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        };
-        configureHeaders?.Invoke(req);
-
-        using var resp = await _http.SendAsync(req, ct).ConfigureAwait(false);
-        string responseBody = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
-        {
-            throw new HttpRequestException($"HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}: {responseBody}");
-        }
-        return responseBody;
+        return options;
     }
 
     public static string StripMarkdownCodeFences(string text)
@@ -371,11 +371,5 @@ public sealed class AiService : IAiService
         return inner.Trim('\r', '\n');
     }
 
-    public void Dispose()
-    {
-        if (_ownsClient)
-        {
-            _http.Dispose();
-        }
-    }
+    public void Dispose() { }
 }
