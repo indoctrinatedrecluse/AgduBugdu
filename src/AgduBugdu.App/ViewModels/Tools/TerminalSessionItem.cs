@@ -168,6 +168,33 @@ public partial class TerminalSessionItem : ObservableObject, IDisposable
         await _session.WriteInputAsync(cmd);
     }
 
+    public async Task ExecuteTextAsync(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return;
+
+        if (!_session.IsRunning)
+        {
+            Start();
+        }
+
+        var lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
+        foreach (var rawLine in lines)
+        {
+            string line = rawLine.TrimEnd();
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            if (!_session.EchoesInput)
+            {
+                _screenBuffer.Append($"> {line}{Environment.NewLine}");
+                TerminalOutput = _screenBuffer.GetText();
+            }
+
+            await _session.WriteInputAsync(line);
+        }
+    }
+
     [RelayCommand]
     public async Task SendRawInputAsync(string? raw)
     {

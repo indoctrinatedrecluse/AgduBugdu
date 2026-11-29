@@ -63,6 +63,12 @@
         <KeyBinding Gesture="Ctrl+Shift+H" Command="{Binding FocusHexViewerCommand}" />
         <KeyBinding Gesture="Ctrl+Alt+C" Command="{Binding FocusColorPickerCommand}" />
         <KeyBinding Gesture="Ctrl+OemComma" Command="{Binding OpenSettingsCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+R" Command="{Binding ToggleMacroRecordingCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+Q" Command="{Binding PlayLastMacroCommand}" />
+        <KeyBinding Gesture="Ctrl+Alt+Enter" Command="{Binding SendSelectionToTerminalCommand}" />
+        <KeyBinding Gesture="Ctrl+Alt+V" Command="{Binding ToggleVimModeCommand}" />
+        <KeyBinding Gesture="Ctrl+Alt+I" Command="{Binding FocusAiChatCommand}" />
+        <KeyBinding Gesture="Ctrl+Alt+B" Command="{Binding RunWorkspaceBuildTaskCommand}" />
     </Window.KeyBindings>
 
     <!-- Global Tab & Dock Control Styling for Visible Document & Tool Tabs -->
@@ -150,6 +156,54 @@
                     <Separator />
                     <MenuItem Header="Transform to _Uppercase" InputGesture="Ctrl+Shift+U" Command="{Binding TransformUppercaseCommand}" />
                     <MenuItem Header="Transform to _Lowercase" InputGesture="Ctrl+U" Command="{Binding TransformLowercaseCommand}" />
+                    <MenuItem Header="Text _Power Tools">
+                        <MenuItem Header="Sort Lines (Ascending)" Command="{Binding SortLinesAscendingCommand}" />
+                        <MenuItem Header="Sort Lines (Descending)" Command="{Binding SortLinesDescendingCommand}" />
+                        <MenuItem Header="Sort Lines (Numeric)" Command="{Binding SortLinesNumericCommand}" />
+                        <MenuItem Header="Sort Lines (Case-Insensitive)" Command="{Binding SortLinesCaseInsensitiveCommand}" />
+                        <Separator />
+                        <MenuItem Header="Remove Duplicate Lines" Command="{Binding DeduplicateLinesCommand}" />
+                        <MenuItem Header="Remove Empty Lines" Command="{Binding RemoveEmptyLinesCommand}" />
+                        <MenuItem Header="Trim Trailing Whitespace" Command="{Binding TrimTrailingWhitespaceCommand}" />
+                        <Separator />
+                        <MenuItem Header="Convert Case">
+                            <MenuItem Header="camelCase" Command="{Binding TransformToCamelCaseCommand}" />
+                            <MenuItem Header="PascalCase" Command="{Binding TransformToPascalCaseCommand}" />
+                            <MenuItem Header="snake_case" Command="{Binding TransformToSnakeCaseCommand}" />
+                            <MenuItem Header="kebab-case" Command="{Binding TransformToKebabCaseCommand}" />
+                            <MenuItem Header="CONSTANT_CASE" Command="{Binding TransformToConstantCaseCommand}" />
+                            <MenuItem Header="Title Case" Command="{Binding TransformToTitleCaseCommand}" />
+                        </MenuItem>
+                        <MenuItem Header="Encode / Decode">
+                            <MenuItem Header="Base64 Encode" Command="{Binding EncodeBase64Command}" />
+                            <MenuItem Header="Base64 Decode" Command="{Binding DecodeBase64Command}" />
+                            <MenuItem Header="URL Encode" Command="{Binding EncodeUrlCommand}" />
+                            <MenuItem Header="URL Decode" Command="{Binding DecodeUrlCommand}" />
+                            <MenuItem Header="HTML Encode" Command="{Binding EncodeHtmlCommand}" />
+                            <MenuItem Header="HTML Decode" Command="{Binding DecodeHtmlCommand}" />
+                            <MenuItem Header="Hex Encode" Command="{Binding EncodeHexCommand}" />
+                            <MenuItem Header="Hex Decode" Command="{Binding DecodeHexCommand}" />
+                            <Separator />
+                            <MenuItem Header="Inspect JWT Token" Command="{Binding InspectJwtSelectionCommand}" />
+                        </MenuItem>
+                        <MenuItem Header="Format / Minify">
+                            <MenuItem Header="Format JSON" Command="{Binding FormatJsonTextCommand}" />
+                            <MenuItem Header="Minify JSON" Command="{Binding MinifyJsonTextCommand}" />
+                            <MenuItem Header="Format XML" Command="{Binding FormatXmlTextCommand}" />
+                            <MenuItem Header="Minify XML" Command="{Binding MinifyXmlTextCommand}" />
+                        </MenuItem>
+                    </MenuItem>
+                    <MenuItem Header="_Macros">
+                        <MenuItem Header="Start / Stop Recording" InputGesture="Ctrl+Shift+R" Command="{Binding ToggleMacroRecordingCommand}" />
+                        <MenuItem Header="Play Last Macro" InputGesture="Ctrl+Shift+Q" Command="{Binding PlayLastMacroCommand}" />
+                    </MenuItem>
+                    <MenuItem Header="_Compare &amp; Merge">
+                        <MenuItem Header="Compare Active File with Clipboard" Command="{Binding CompareWithClipboardCommand}" />
+                        <MenuItem Header="Compare Active File with Saved on Disk" Command="{Binding CompareWithSavedOnDiskCommand}" />
+                        <Separator />
+                        <MenuItem Header="Resolve Git Merge Conflicts Visually" Command="{Binding ResolveMergeConflictsInActiveFileCommand}" />
+                    </MenuItem>
+                    <MenuItem Header="Toggle _Vim Modal Editing" InputGesture="Ctrl+Alt+V" Command="{Binding ToggleVimModeCommand}" />
                     <Separator />
                     <MenuItem Header="_Fold Current Block" InputGesture="Ctrl+Shift+OemOpenBrackets" Command="{Binding FoldCurrentBlockCommand}" />
                     <MenuItem Header="_Unfold Current Block" InputGesture="Ctrl+Shift+OemCloseBrackets" Command="{Binding UnfoldCurrentBlockCommand}" />
@@ -157,6 +211,9 @@
                     <MenuItem Header="Unfold A_ll Blocks" Command="{Binding UnfoldAllCommand}" />
                 </MenuItem>
                 <MenuItem Header="_Terminal">
+                    <MenuItem Header="_Send Selection / Line to Terminal (REPL)" InputGesture="Ctrl+Alt+Enter" Command="{Binding SendSelectionToTerminalCommand}" />
+                    <MenuItem Header="_Run Project Build Task" InputGesture="Ctrl+Alt+B" Command="{Binding RunWorkspaceBuildTaskCommand}" />
+                    <Separator />
                     <MenuItem Header="_Restart Terminal in Workspace" InputGesture="Ctrl+Shift+OemTilde" Command="{Binding RestartTerminalCommand}" />
                 </MenuItem>
                 <MenuItem Header="_Preferences">
@@ -186,6 +243,8 @@
                     <MenuItem Header="_Source Control" InputGesture="Ctrl+Shift+G" Command="{Binding FocusGitCommand}" />
                     <MenuItem Header="Symbol _Outline" InputGesture="Ctrl+Shift+O" Command="{Binding FocusOutlineCommand}" />
                     <MenuItem Header="_Terminal" InputGesture="Ctrl+OemTilde" Command="{Binding FocusTerminalCommand}" />
+                    <MenuItem Header="_Problems &amp; Build Tasks" Command="{Binding FocusProblemsCommand}" />
+                    <MenuItem Header="_AI Coding Assistant" InputGesture="Ctrl+Alt+I" Command="{Binding FocusAiChatCommand}" />
                     <MenuItem Header="_Output" Command="{Binding FocusOutputCommand}" />
                     <MenuItem Header="_TODO Tasks" Command="{Binding FocusTodoCommand}" />
                     <MenuItem Header="_Run &amp; Debug" InputGesture="Ctrl+Shift+D" Command="{Binding FocusDebuggerCommand}" />
@@ -331,10 +390,24 @@
                         </Button>
 
                         <TextBlock Text="{Binding StatusMessage}" FontSize="11" Foreground="{Binding StatusBarForeground}" VerticalAlignment="Center" />
+                        <Border Background="#DC2626" CornerRadius="4" Padding="6,1" IsVisible="{Binding IsMacroRecording}">
+                            <TextBlock Text="● REC MACRO" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF" />
+                        </Border>
                     </StackPanel>
 
                     <!-- Right details -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <!-- Clickable Vim Mode Badge -->
+                        <Button Command="{Binding ToggleVimModeCommand}"
+                                Background="#4C1D95"
+                                BorderThickness="0"
+                                Padding="6,1"
+                                CornerRadius="3"
+                                Cursor="Hand"
+                                IsVisible="{Binding IsVimModeEnabled}"
+                                ToolTip.Tip="Vim Modal Mode Active (Ctrl+Alt+V to toggle)">
+                            <TextBlock Text="{Binding VimStatusBadge, StringFormat='VIM: {0}'}" FontSize="10" FontWeight="Bold" Foreground="#EDE9FE" />
+                        </Button>
                         <!-- Clickable License Badge -->
                         <Button Command="{Binding OpenLicenseModalCommand}"
                                 Background="Transparent"

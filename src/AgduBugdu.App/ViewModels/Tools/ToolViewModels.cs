@@ -39,6 +39,15 @@ public partial class ExplorerToolViewModel : Tool
     public event EventHandler<string>? CsvPreviewRequested;
     public event EventHandler<string>? PdfPreviewRequested;
     public event EventHandler? OpenFolderRequested;
+    public event EventHandler<(string LeftPath, string RightPath)>? CompareFilesRequested;
+
+    [ObservableProperty]
+    private string? _compareAnchorPath;
+
+    public bool HasCompareAnchor => !string.IsNullOrEmpty(CompareAnchorPath);
+    public string CompareWithAnchorHeader => string.IsNullOrEmpty(CompareAnchorPath)
+        ? "Compare with Selected"
+        : $"Compare with '{Path.GetFileName(CompareAnchorPath)}'";
 
     public ExplorerToolViewModel()
     {
@@ -147,6 +156,26 @@ public partial class ExplorerToolViewModel : Tool
         if (item != null && !item.IsDirectory && item.FullPath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
         {
             PdfPreviewRequested?.Invoke(this, item.FullPath);
+        }
+    }
+
+    [RelayCommand]
+    public void SelectForCompare(FileSystemItem? item)
+    {
+        if (item != null && !item.IsDirectory && File.Exists(item.FullPath))
+        {
+            CompareAnchorPath = item.FullPath;
+            OnPropertyChanged(nameof(HasCompareAnchor));
+            OnPropertyChanged(nameof(CompareWithAnchorHeader));
+        }
+    }
+
+    [RelayCommand]
+    public void CompareWithSelected(FileSystemItem? item)
+    {
+        if (item != null && !item.IsDirectory && !string.IsNullOrEmpty(CompareAnchorPath) && File.Exists(CompareAnchorPath) && File.Exists(item.FullPath))
+        {
+            CompareFilesRequested?.Invoke(this, (CompareAnchorPath, item.FullPath));
         }
     }
 }
@@ -494,6 +523,20 @@ public partial class TerminalToolViewModel : Tool
             await SelectedSession.SendCommandAsync();
             OnPropertyChanged(nameof(TerminalOutput));
             OnPropertyChanged(nameof(CommandInput));
+        }
+    }
+
+    public async Task ExecuteTextAsync(string text)
+    {
+        if (SelectedSession == null)
+        {
+            AddSession();
+        }
+
+        if (SelectedSession != null)
+        {
+            await SelectedSession.ExecuteTextAsync(text);
+            OnPropertyChanged(nameof(TerminalOutput));
         }
     }
 

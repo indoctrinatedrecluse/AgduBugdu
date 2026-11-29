@@ -15,6 +15,12 @@ public partial class EditorDocumentViewModel : Document
 {
     private string _originalText = string.Empty;
 
+    public string DocumentId { get; set; } = Guid.NewGuid().ToString("N");
+    public bool IsUntitled => string.IsNullOrEmpty(FilePath);
+    public string? SwapFilePath { get; set; }
+    public bool IsPinned { get; set; }
+    public bool IsDefaultWelcomeBuffer { get; set; }
+
     [ObservableProperty]
     private string _filePath = string.Empty;
 
@@ -73,6 +79,174 @@ public partial class EditorDocumentViewModel : Document
     [ObservableProperty]
     private bool _isMinimapVisible = true;
 
+    [ObservableProperty]
+    private bool _isVimModeEnabled = false;
+
+    [ObservableProperty]
+    private string _vimStatusText = "-- NORMAL --";
+
+    [ObservableProperty]
+    private string _vimModeBadge = "NORMAL";
+
+    [ObservableProperty]
+    private bool _hasMergeConflicts = false;
+
+    public VimModeEngine VimEngine { get; } = new();
+
+    // --- Phase 3: LSP Diagnostics, Ghost Text, AI Inline Edit & Rename ---
+    public ObservableCollection<AgduBugdu.Core.Lsp.LspDiagnostic> FileDiagnostics { get; } = new();
+
+    [ObservableProperty] private string _ghostSuggestion = string.Empty;
+    [ObservableProperty] private int _ghostSuggestionOffset;
+
+    [ObservableProperty] private bool _isAiInlineEditVisible;
+    [ObservableProperty] private string _aiInlinePrompt = string.Empty;
+    [ObservableProperty] private string _aiInlineProposedCode = string.Empty;
+    [ObservableProperty] private bool _hasAiInlineProposal;
+    [ObservableProperty] private bool _isAiInlineBusy;
+    [ObservableProperty] private string _aiInlineStatus = string.Empty;
+    private int _aiEditStartOffset;
+    private int _aiEditLength;
+
+    [ObservableProperty] private bool _isRenameOverlayVisible;
+    [ObservableProperty] private string _renameNewName = string.Empty;
+
+    [ObservableProperty] private bool _isLspCompletionVisible;
+    public ObservableCollection<AgduBugdu.Core.Lsp.LspCompletionItem> LspCompletions { get; } = new();
+    [ObservableProperty] private AgduBugdu.Core.Lsp.LspCompletionItem? _selectedLspCompletion;
+
+    [ObservableProperty] private string _hoverTooltipText = string.Empty;
+    [ObservableProperty] private bool _isHoverTooltipVisible;
+
+    public event EventHandler<string>? VimExCommandRequested;
+    public event EventHandler? ResolveMergeConflictsRequested;
+    public event EventHandler? LspGoToDefinitionRequested;
+    public event EventHandler? LspFindReferencesRequested;
+    public event EventHandler<string>? LspRenameRequested;
+    public event EventHandler? LspCompletionRequested;
+    public event EventHandler<(int Line, int Column)>? LspHoverRequested;
+    public event EventHandler<(string SelectedCode, string Prompt)>? AiInlineEditSubmitted;
+    public event EventHandler? AiGhostCompletionRequested;
+    public event EventHandler? FocusAiInlineBoxRequested;
+    public event EventHandler? FocusRenameBoxRequested;
+
+    public void RequestVimExCommand(string cmd) => VimExCommandRequested?.Invoke(this, cmd);
+    public void RequestLspGoToDefinition() => LspGoToDefinitionRequested?.Invoke(this, EventArgs.Empty);
+    public void RequestLspFindReferences() => LspFindReferencesRequested?.Invoke(this, EventArgs.Empty);
+    public void RequestLspCompletion() => LspCompletionRequested?.Invoke(this, EventArgs.Empty);
+    public void RequestLspHover(int line, int col) => LspHoverRequested?.Invoke(this, (line, col));
+    public void RequestAiGhostCompletion() => AiGhostCompletionRequested?.Invoke(this, EventArgs.Empty);
+
+    [RelayCommand]
+    public void OpenAiInlineEdit()
+    {
+        IsAiInlineEditVisible = true;
+        HasAiInlineProposal = false;
+        AiInlineProposedCode = string.Empty;
+        AiInlineStatus = string.Empty;
+        if (SelectedLength > 0)
+        {
+            _aiEditStartOffset = Math.Clamp(SelectionStart, 0, TextDocument.TextLength);
+            _aiEditLength = Math.Clamp(SelectedLength, 0, TextDocument.TextLength - _aiEditStartOffset);
+        }
+        else
+        {
+            int lineNum = Math.Clamp(Line, 1, TextDocument.LineCount);
+            var docLine = TextDocument.GetLineByNumber(lineNum);
+            _aiEditStartOffset = docLine.Offset;
+            _aiEditLength = docLine.Length;
+        }
+        FocusAiInlineBoxRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void SubmitAiInlineEdit()
+    {
+        if (string.IsNullOrWhiteSpace(AiInlinePrompt) || IsAiInlineBusy) return;
+        string targetCode = _aiEditLength > 0 && _aiEditStartOffset + _aiEditLength <= TextDocument.TextLength
+            ? TextDocument.GetText(_aiEditStartOffset, _aiEditLength)
+            : TextDocument.Text;
+        IsAiInlineBusy = true;
+        AiInlineStatus = "Generating edit...";
+        AiInlineEditSubmitted?.Invoke(this, (targetCode, AiInlinePrompt));
+    }
+
+    [RelayCommand]
+    public void AcceptAiInlineEdit()
+    {
+        if (!HasAiInlineProposal) return;
+        if (_aiEditStartOffset >= 0 && _aiEditStartOffset + _aiEditLength <= TextDocument.TextLength)
+        {
+            TextDocument.Replace(_aiEditStartOffset, _aiEditLength, AiInlineProposedCode);
+            CheckModified();
+        }
+        CancelAiInlineEdit();
+    }
+
+    [RelayCommand]
+    public void CancelAiInlineEdit()
+    {
+        IsAiInlineEditVisible = false;
+        HasAiInlineProposal = false;
+        IsAiInlineBusy = false;
+        AiInlinePrompt = string.Empty;
+        AiInlineProposedCode = string.Empty;
+        AiInlineStatus = string.Empty;
+        FocusEditorRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void OpenRenameOverlay()
+    {
+        var (start, len) = TextManipulations.FindWordBoundaries(TextDocument.Text, CaretOffset);
+        RenameNewName = len > 0 ? TextDocument.GetText(start, len) : string.Empty;
+        IsRenameOverlayVisible = true;
+        FocusRenameBoxRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void ConfirmRenameSymbol()
+    {
+        if (!string.IsNullOrWhiteSpace(RenameNewName))
+        {
+            LspRenameRequested?.Invoke(this, RenameNewName.Trim());
+        }
+        IsRenameOverlayVisible = false;
+        FocusEditorRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    public void CancelRenameOverlay()
+    {
+        IsRenameOverlayVisible = false;
+        FocusEditorRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UpdateDiagnostics(IEnumerable<AgduBugdu.Core.Lsp.LspDiagnostic> diagnostics)
+    {
+        FileDiagnostics.Clear();
+        foreach (var d in diagnostics) FileDiagnostics.Add(d);
+    }
+
+    public void DismissGhostText()
+    {
+        GhostSuggestion = string.Empty;
+    }
+
+    public void CloseLspCompletion()
+    {
+        IsLspCompletionVisible = false;
+        LspCompletions.Clear();
+    }
+
+    [RelayCommand]
+    public void RequestResolveMergeConflicts() => ResolveMergeConflictsRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RefreshMergeConflictState()
+    {
+        HasMergeConflicts = TextDocument != null && TextDiffEngine.HasMergeConflicts(TextDocument.Text);
+    }
+
     public void ApplySettings(AgduBugdu.Core.Settings.EditorSettings settings)
     {
         if (settings == null) return;
@@ -83,6 +257,18 @@ public partial class EditorDocumentViewModel : Document
         UseSpacesForTabs = settings.InsertSpaces;
         IsMinimapVisible = settings.ShowMinimap;
         ShowLineNumbers = settings.ShowLineNumbers;
+        IsVimModeEnabled = settings.EnableVimMode;
+        if (!IsVimModeEnabled)
+        {
+            VimEngine.ResetToNormal();
+        }
+        RefreshVimStatus();
+    }
+
+    public void RefreshVimStatus()
+    {
+        VimModeBadge = VimEngine.ModeBadge;
+        VimStatusText = VimEngine.StatusPrompt;
     }
 
     [RelayCommand]
@@ -373,6 +559,7 @@ public partial class EditorDocumentViewModel : Document
         UpdateSearchMatches();
         RefreshBreadcrumbs();
         RefreshCodeLenses();
+        RefreshMergeConflictState();
     }
 
     partial void OnLineChanged(int value)
@@ -1401,5 +1588,204 @@ public partial class EditorDocumentViewModel : Document
         FileName = Path.GetFileName(newPath);
         Id = newPath;
         Save();
+    }
+
+    public void RestoreUnsavedContent(string unsavedContent)
+    {
+        unsavedContent ??= string.Empty;
+        if (TextDocument.Text != unsavedContent)
+        {
+            TextDocument.Text = unsavedContent;
+            IsDefaultWelcomeBuffer = false;
+            IsModified = true;
+            Title = $"{FileName}*";
+        }
+    }
+
+    public string GetSelectionOrCurrentLine(out bool hadSelection, out int nextLineNumber)
+    {
+        hadSelection = SelectedLength > 0;
+        nextLineNumber = Line;
+
+        if (TextDocument == null)
+            return string.Empty;
+
+        if (hadSelection)
+        {
+            int start = Math.Clamp(SelectionStart, 0, TextDocument.TextLength);
+            int len = Math.Clamp(SelectedLength, 0, TextDocument.TextLength - start);
+            return TextDocument.GetText(start, len);
+        }
+
+        int lineNum = Math.Clamp(Line, 1, TextDocument.LineCount);
+        var docLine = TextDocument.GetLineByNumber(lineNum);
+        nextLineNumber = Math.Min(lineNum + 1, TextDocument.LineCount);
+        return TextDocument.GetText(docLine.Offset, docLine.Length);
+    }
+
+    public event EventHandler<IReadOnlyList<MacroStep>>? MacroPlaybackRequested;
+    public void RequestMacroPlayback(IReadOnlyList<MacroStep> steps) => MacroPlaybackRequested?.Invoke(this, steps);
+
+    // --- Text Power Tools ---
+
+    [RelayCommand] public void SortLinesAscending() => ApplyLineTransform(l => TextManipulations.SortLines(l, TextManipulations.LineSortMode.Ascending));
+    [RelayCommand] public void SortLinesDescending() => ApplyLineTransform(l => TextManipulations.SortLines(l, TextManipulations.LineSortMode.Descending));
+    [RelayCommand] public void SortLinesNumeric() => ApplyLineTransform(l => TextManipulations.SortLines(l, TextManipulations.LineSortMode.NumericAscending));
+    [RelayCommand] public void SortLinesCaseInsensitive() => ApplyLineTransform(l => TextManipulations.SortLines(l, TextManipulations.LineSortMode.CaseInsensitiveAscending));
+    [RelayCommand] public void DeduplicateLines() => ApplyLineTransform(l => TextManipulations.DeduplicateLines(l));
+    [RelayCommand] public void RemoveEmptyLines() => ApplyLineTransform(l => TextManipulations.RemoveEmptyLines(l));
+    [RelayCommand] public void TrimTrailingWhitespace() => ApplyLineTransform(TextManipulations.TrimTrailingWhitespace, applyToWholeDocIfNoSelection: true);
+
+    [RelayCommand] public void TransformToCamelCase() => ApplySelectionOrWordTransform(s => TextManipulations.ConvertIdentifierCase(s, TextManipulations.IdentifierCase.Camel));
+    [RelayCommand] public void TransformToPascalCase() => ApplySelectionOrWordTransform(s => TextManipulations.ConvertIdentifierCase(s, TextManipulations.IdentifierCase.Pascal));
+    [RelayCommand] public void TransformToSnakeCase() => ApplySelectionOrWordTransform(s => TextManipulations.ConvertIdentifierCase(s, TextManipulations.IdentifierCase.Snake));
+    [RelayCommand] public void TransformToKebabCase() => ApplySelectionOrWordTransform(s => TextManipulations.ConvertIdentifierCase(s, TextManipulations.IdentifierCase.Kebab));
+    [RelayCommand] public void TransformToConstantCase() => ApplySelectionOrWordTransform(s => TextManipulations.ConvertIdentifierCase(s, TextManipulations.IdentifierCase.Constant));
+    [RelayCommand] public void TransformToTitleCase() => ApplySelectionOrWordTransform(s => TextManipulations.ConvertIdentifierCase(s, TextManipulations.IdentifierCase.Title));
+
+    [RelayCommand] public void EncodeBase64() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.Base64Encode);
+    [RelayCommand] public void DecodeBase64() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.Base64Decode);
+    [RelayCommand] public void EncodeUrl() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.UrlEncode);
+    [RelayCommand] public void DecodeUrl() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.UrlDecode);
+    [RelayCommand] public void EncodeHtml() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.HtmlEncode);
+    [RelayCommand] public void DecodeHtml() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.HtmlDecode);
+    [RelayCommand] public void EncodeHex() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.HexEncode);
+    [RelayCommand] public void DecodeHex() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.HexDecode);
+    [RelayCommand] public void FormatJsonText() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.FormatJson);
+    [RelayCommand] public void MinifyJsonText() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.MinifyJson);
+    [RelayCommand] public void FormatXmlText() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.FormatXml);
+    [RelayCommand] public void MinifyXmlText() => ApplySelectionOrDocumentTransform(AgduBugdu.Core.Utilities.TextUtilitiesEngine.MinifyXml);
+
+    private void ApplyLineTransform(Func<IReadOnlyList<string>, List<string>> transform, bool applyToWholeDocIfNoSelection = false)
+    {
+        if (TextDocument == null || TextDocument.LineCount == 0) return;
+
+        int startLineNum;
+        int endLineNum;
+
+        if (SelectedLength > 0)
+        {
+            int selStart = Math.Clamp(SelectionStart, 0, TextDocument.TextLength);
+            int selEnd = Math.Clamp(selStart + SelectedLength, 0, TextDocument.TextLength);
+            var startLine = TextDocument.GetLineByOffset(selStart);
+            var endLine = TextDocument.GetLineByOffset(selEnd);
+            startLineNum = startLine.LineNumber;
+            endLineNum = endLine.LineNumber;
+            if (endLine.Offset == selEnd && endLineNum > startLineNum)
+                endLineNum--;
+        }
+        else if (applyToWholeDocIfNoSelection || TextDocument.LineCount > 1)
+        {
+            startLineNum = 1;
+            endLineNum = TextDocument.LineCount;
+        }
+        else
+        {
+            return;
+        }
+
+        var inputLines = new List<string>(endLineNum - startLineNum + 1);
+        for (int i = startLineNum; i <= endLineNum; i++)
+        {
+            var docLine = TextDocument.GetLineByNumber(i);
+            inputLines.Add(TextDocument.GetText(docLine.Offset, docLine.Length));
+        }
+
+        var outputLines = transform(inputLines);
+        string newline = LineEnding == "LF" ? "\n" : "\r\n";
+        string replacement = string.Join(newline, outputLines);
+
+        var firstDocLine = TextDocument.GetLineByNumber(startLineNum);
+        var lastDocLine = TextDocument.GetLineByNumber(endLineNum);
+        int replaceOffset = firstDocLine.Offset;
+        int replaceLen = (lastDocLine.Offset + lastDocLine.Length) - replaceOffset;
+
+        TextDocument.BeginUpdate();
+        try
+        {
+            TextDocument.Replace(replaceOffset, replaceLen, replacement);
+        }
+        finally
+        {
+            TextDocument.EndUpdate();
+        }
+
+        CheckModified();
+        RequestSelectText(replaceOffset, replacement.Length);
+    }
+
+    private void ApplySelectionOrWordTransform(Func<string, string> transform)
+    {
+        if (TextDocument == null || TextDocument.TextLength == 0) return;
+
+        int start;
+        int length;
+        bool wasSelected = SelectedLength > 0;
+        if (wasSelected)
+        {
+            start = Math.Clamp(SelectionStart, 0, TextDocument.TextLength);
+            length = Math.Clamp(SelectedLength, 0, TextDocument.TextLength - start);
+        }
+        else
+        {
+            var (wordStart, wordLen) = TextManipulations.FindWordBoundaries(TextDocument.Text, CaretOffset);
+            if (wordLen <= 0) return;
+            start = wordStart;
+            length = wordLen;
+        }
+
+        string source = TextDocument.GetText(start, length);
+        string transformed = transform(source);
+        if (transformed == source) return;
+
+        TextDocument.BeginUpdate();
+        try
+        {
+            TextDocument.Replace(start, length, transformed);
+        }
+        finally
+        {
+            TextDocument.EndUpdate();
+        }
+
+        CheckModified();
+        RequestSelectText(wasSelected ? start : start + transformed.Length, wasSelected ? transformed.Length : 0);
+    }
+
+    private bool ApplySelectionOrDocumentTransform(Func<string, string> transform)
+    {
+        if (TextDocument == null || TextDocument.TextLength == 0) return false;
+
+        bool hasSelection = SelectedLength > 0;
+        int start = hasSelection ? Math.Clamp(SelectionStart, 0, TextDocument.TextLength) : 0;
+        int length = hasSelection ? Math.Clamp(SelectedLength, 0, TextDocument.TextLength - start) : TextDocument.TextLength;
+
+        string source = TextDocument.GetText(start, length);
+        try
+        {
+            string transformed = transform(source);
+            if (transformed == source) return true;
+
+            TextDocument.BeginUpdate();
+            try
+            {
+                TextDocument.Replace(start, length, transformed);
+            }
+            finally
+            {
+                TextDocument.EndUpdate();
+            }
+
+            CheckModified();
+            if (hasSelection)
+            {
+                RequestSelectText(start, transformed.Length);
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

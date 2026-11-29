@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using AgduBugdu.Core.Ai;
+using AgduBugdu.Core.Lsp;
 
 namespace AgduBugdu.Core.Settings;
 
@@ -14,6 +16,7 @@ public class EditorSettings
     public bool ShowMinimap { get; set; } = true;
     public bool ShowLineNumbers { get; set; } = true;
     public string CursorStyle { get; set; } = "Line"; // "Line", "Block", "Underline"
+    public bool EnableVimMode { get; set; } = false;
 
     public EditorSettings Clone() => new()
     {
@@ -25,7 +28,8 @@ public class EditorSettings
         WordWrap = WordWrap,
         ShowMinimap = ShowMinimap,
         ShowLineNumbers = ShowLineNumbers,
-        CursorStyle = CursorStyle
+        CursorStyle = CursorStyle,
+        EnableVimMode = EnableVimMode
     };
 }
 
@@ -84,6 +88,19 @@ public class KeymapSettings
     }
 }
 
+public class LspSettings
+{
+    public bool Enabled { get; set; } = true;
+    public List<LspServerProfile> CustomServers { get; set; } = new();
+
+    public LspSettings Clone()
+    {
+        var clone = new LspSettings { Enabled = Enabled };
+        foreach (var s in CustomServers) clone.CustomServers.Add(s.Clone());
+        return clone;
+    }
+}
+
 public class AppSettings
 {
     public EditorSettings Editor { get; set; } = new();
@@ -91,6 +108,8 @@ public class AppSettings
     public GitSettings Git { get; set; } = new();
     public ThemeSettings Theme { get; set; } = new();
     public KeymapSettings Keymap { get; set; } = new();
+    public AiSettings Ai { get; set; } = new();
+    public LspSettings Lsp { get; set; } = new();
     public DateTime LastModifiedUtc { get; set; } = DateTime.UtcNow;
 
     public AppSettings Clone() => new()
@@ -100,6 +119,8 @@ public class AppSettings
         Git = Git.Clone(),
         Theme = Theme.Clone(),
         Keymap = Keymap.Clone(),
+        Ai = Ai.Clone(),
+        Lsp = Lsp.Clone(),
         LastModifiedUtc = LastModifiedUtc
     };
 }

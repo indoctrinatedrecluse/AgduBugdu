@@ -5,8 +5,10 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using AgduBugdu.Core.Ai;
 using AgduBugdu.Core.Keymap;
 using AgduBugdu.Core.Settings;
+using AgduBugdu.Infrastructure.Ai;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
@@ -53,6 +55,9 @@ public partial class SettingsModalViewModel : ViewModelBase
     [ObservableProperty]
     private string _cursorStyle = "Line";
 
+    [ObservableProperty]
+    private bool _enableVimMode = false;
+
     // --- Terminal Category ---
     [ObservableProperty]
     private string _shellProgram = OperatingSystem.IsWindows() ? "powershell.exe" : "bash";
@@ -79,6 +84,17 @@ public partial class SettingsModalViewModel : ViewModelBase
 
     [ObservableProperty]
     private string _accentColorHex = "#8B5CF6";
+
+    // --- AI Assistant Category ---
+    [ObservableProperty] private AiProviderKind _aiProvider = AiProviderKind.Ollama;
+    [ObservableProperty] private string _aiEndpointUrl = "http://localhost:11434";
+    [ObservableProperty] private string _aiModelName = "qwen2.5-coder:7b";
+    [ObservableProperty] private string _aiApiKey = string.Empty;
+    [ObservableProperty] private bool _aiEnableGhostText = false;
+    [ObservableProperty] private bool _lspEnabled = true;
+
+    public AiProviderKind[] AvailableAiProviders { get; } = Enum.GetValues<AiProviderKind>();
+    public ObservableCollection<string> DiscoveredAiModels { get; } = new();
 
     // --- Keymap Category ---
     public ObservableCollection<CommandDefinition> AllCommands { get; } = new();
@@ -151,10 +167,39 @@ public partial class SettingsModalViewModel : ViewModelBase
         AddCmd("edit.moveLineDown", "Edit", "Move Line Down", "Alt+Down");
         AddCmd("edit.duplicateLineUp", "Edit", "Duplicate Line Up", "Shift+Alt+Up");
         AddCmd("edit.duplicateLineDown", "Edit", "Duplicate Line Down", "Shift+Alt+Down");
-        AddCmd("edit.deleteLine", "Edit", "Delete Line", "Ctrl+Shift+K");
+        AddCmd("edit.deleteLine", "Edit", "Delete Line", "Ctrl+Shift+L");
         AddCmd("edit.joinLines", "Edit", "Join Lines", "Ctrl+Shift+J");
+        AddCmd("editor.fold", "Edit", "Fold Current Block", "Ctrl+Shift+OemOpenBrackets");
+        AddCmd("editor.unfold", "Edit", "Unfold Current Block", "Ctrl+Shift+OemCloseBrackets");
         AddCmd("edit.transformUppercase", "Edit", "Transform to Uppercase", "Ctrl+Shift+U");
         AddCmd("edit.transformLowercase", "Edit", "Transform to Lowercase", "Ctrl+U");
+        AddCmd("edit.sortLinesAsc", "Edit", "Sort Lines Ascending", "");
+        AddCmd("edit.sortLinesDesc", "Edit", "Sort Lines Descending", "");
+        AddCmd("edit.sortLinesNumeric", "Edit", "Sort Lines Numerically", "");
+        AddCmd("edit.deduplicateLines", "Edit", "Remove Duplicate Lines", "");
+        AddCmd("edit.removeEmptyLines", "Edit", "Remove Empty Lines", "");
+        AddCmd("edit.trimTrailingWhitespace", "Edit", "Trim Trailing Whitespace", "");
+        AddCmd("edit.caseCamel", "Edit", "Convert Case to camelCase", "");
+        AddCmd("edit.caseSnake", "Edit", "Convert Case to snake_case", "");
+        AddCmd("edit.encodeBase64", "Edit", "Base64 Encode", "");
+        AddCmd("edit.decodeBase64", "Edit", "Base64 Decode", "");
+        AddCmd("edit.formatJson", "Edit", "Format JSON", "");
+        AddCmd("edit.toggleMacroRecord", "Edit", "Macro: Start / Stop Recording", "Ctrl+Shift+R");
+        AddCmd("edit.playMacro", "Edit", "Macro: Play Last Macro", "Ctrl+Shift+Q");
+        AddCmd("edit.compareClipboard", "Edit", "Compare Active File with Clipboard", "");
+        AddCmd("edit.compareSaved", "Edit", "Compare Active File with Saved on Disk", "");
+        AddCmd("edit.resolveConflicts", "Edit", "Resolve Merge Conflicts Visually", "");
+        AddCmd("editor.toggleVimMode", "Edit", "Toggle Vim Modal Editing Mode", "Ctrl+Alt+V");
+
+        // LSP & AI & Build
+        AddCmd("lsp.definition", "Code Intelligence", "Go to Definition (LSP)", "F12");
+        AddCmd("lsp.references", "Code Intelligence", "Find All References (LSP)", "Shift+F12");
+        AddCmd("lsp.rename", "Code Intelligence", "Rename Symbol (LSP)", "F2");
+        AddCmd("lsp.completion", "Code Intelligence", "Trigger Code Completion (LSP)", "Ctrl+Space");
+        AddCmd("ai.chat", "AI Assistant", "Focus AI Coding Assistant", "Ctrl+Alt+I");
+        AddCmd("ai.inlineEdit", "AI Assistant", "AI Inline Code Edit", "Ctrl+K");
+        AddCmd("ai.ghostTrigger", "AI Assistant", "Trigger AI Inline Ghost Completion", "Alt+OemBackslash");
+        AddCmd("build.runTask", "Build", "Run Workspace Build Task", "Ctrl+Alt+B");
 
         // View
         AddCmd("view.commandpalette", "View", "Command Palette", "Ctrl+P");
@@ -170,6 +215,13 @@ public partial class SettingsModalViewModel : ViewModelBase
         AddCmd("view.outline", "View", "Focus Symbol Outline", "Ctrl+Shift+O");
         AddCmd("view.toggleTerminal", "View", "Focus Terminal", "Ctrl+OemTilde");
         AddCmd("view.toggleDebugger", "View", "Focus Run & Debug", "Ctrl+Shift+D");
+        AddCmd("view.toggleDocker", "View", "Focus Docker & Containers", "Ctrl+Shift+K");
+        AddCmd("view.toggleSqlStudio", "View", "Focus SQL & Database Studio", "Ctrl+Shift+B");
+        AddCmd("view.toggleDiagnostics", "View", "Focus Process Diagnostics", "Ctrl+Shift+M");
+        AddCmd("view.toggleRestClient", "View", "Focus REST API Client", "Ctrl+Alt+R");
+        AddCmd("view.toggleHexViewer", "View", "Focus Binary & Hex Inspector", "Ctrl+Shift+H");
+        AddCmd("view.toggleColorPicker", "View", "Focus Color Palette & Picker", "Ctrl+Alt+C");
+        AddCmd("view.toggleProblems", "View", "Focus Problems & Build Tasks", "");
         AddCmd("view.extensions", "View", "Manage Extensions...", "");
 
         // Git
@@ -180,6 +232,7 @@ public partial class SettingsModalViewModel : ViewModelBase
 
         // Terminal
         AddCmd("terminal.restart", "Terminal", "Restart Terminal in Workspace", "Ctrl+Shift+OemTilde");
+        AddCmd("terminal.sendSelection", "Terminal", "Send Selection / Line to Terminal (REPL)", "Ctrl+Alt+Enter");
 
         // Debug
         AddCmd("debug.start", "Debug", "Start or Continue Debugging", "F5");
@@ -212,6 +265,7 @@ public partial class SettingsModalViewModel : ViewModelBase
         ShowMinimap = s.Editor.ShowMinimap;
         ShowLineNumbers = s.Editor.ShowLineNumbers;
         CursorStyle = s.Editor.CursorStyle;
+        EnableVimMode = s.Editor.EnableVimMode;
 
         ShellProgram = s.Terminal.ShellProgram;
         CustomArguments = s.Terminal.CustomArguments;
@@ -223,6 +277,13 @@ public partial class SettingsModalViewModel : ViewModelBase
 
         ThemeMode = s.Theme.ThemeMode;
         AccentColorHex = s.Theme.AccentColorHex;
+
+        AiProvider = s.Ai.Provider;
+        AiEndpointUrl = s.Ai.EndpointUrl;
+        AiModelName = s.Ai.ModelName;
+        AiApiKey = s.Ai.ApiKey;
+        AiEnableGhostText = s.Ai.EnableGhostText;
+        LspEnabled = s.Lsp.Enabled;
 
         // Apply custom bindings
         foreach (var cmd in AllCommands)
@@ -411,7 +472,8 @@ public partial class SettingsModalViewModel : ViewModelBase
                 WordWrap = WordWrap,
                 ShowMinimap = ShowMinimap,
                 ShowLineNumbers = ShowLineNumbers,
-                CursorStyle = CursorStyle
+                CursorStyle = CursorStyle,
+                EnableVimMode = EnableVimMode
             },
             Terminal = new TerminalSettings
             {
@@ -429,6 +491,18 @@ public partial class SettingsModalViewModel : ViewModelBase
             {
                 ThemeMode = ThemeMode,
                 AccentColorHex = AccentColorHex
+            },
+            Ai = new AiSettings
+            {
+                Provider = AiProvider,
+                EndpointUrl = AiEndpointUrl,
+                ModelName = AiModelName,
+                ApiKey = AiApiKey,
+                EnableGhostText = AiEnableGhostText
+            },
+            Lsp = new LspSettings
+            {
+                Enabled = LspEnabled
             },
             Keymap = new KeymapSettings()
         };
@@ -464,6 +538,7 @@ public partial class SettingsModalViewModel : ViewModelBase
                 ShowMinimap = defaults.Editor.ShowMinimap;
                 ShowLineNumbers = defaults.Editor.ShowLineNumbers;
                 CursorStyle = defaults.Editor.CursorStyle;
+                EnableVimMode = defaults.Editor.EnableVimMode;
                 StatusFeedback = "Editor settings reset to defaults.";
                 break;
             case "Terminal":
@@ -482,6 +557,15 @@ public partial class SettingsModalViewModel : ViewModelBase
                 ThemeMode = defaults.Theme.ThemeMode;
                 AccentColorHex = defaults.Theme.AccentColorHex;
                 StatusFeedback = "Theme settings reset to defaults.";
+                break;
+            case "AI":
+                AiProvider = defaults.Ai.Provider;
+                AiEndpointUrl = defaults.Ai.EndpointUrl;
+                AiModelName = defaults.Ai.ModelName;
+                AiApiKey = defaults.Ai.ApiKey;
+                AiEnableGhostText = defaults.Ai.EnableGhostText;
+                LspEnabled = defaults.Lsp.Enabled;
+                StatusFeedback = "AI & LSP settings reset to defaults.";
                 break;
             case "Keymap":
                 ResetAllKeymaps();
@@ -536,5 +620,36 @@ public partial class SettingsModalViewModel : ViewModelBase
             StatusFeedback = $"Error importing keymap: {ex.Message}";
         }
         return false;
+    }
+
+    [RelayCommand]
+    public async Task FetchAiModelsAsync()
+    {
+        StatusFeedback = $"Querying models from {AiProvider}...";
+        using var aiService = new AiService();
+        var s = new AiSettings
+        {
+            Provider = AiProvider,
+            EndpointUrl = AiEndpointUrl,
+            ModelName = AiModelName,
+            ApiKey = AiApiKey
+        };
+
+        var (ok, models, err) = await aiService.ListModelsAsync(s);
+        if (ok && models.Count > 0)
+        {
+            DiscoveredAiModels.Clear();
+            foreach (var m in models) DiscoveredAiModels.Add(m);
+            AiModelName = models[0];
+            StatusFeedback = $"Found {models.Count} model(s): {string.Join(", ", models.Take(4))}{(models.Count > 4 ? "..." : "")}";
+        }
+        else if (ok)
+        {
+            StatusFeedback = "Connected, but no models were listed.";
+        }
+        else
+        {
+            StatusFeedback = err ?? "Failed to fetch models.";
+        }
     }
 }

@@ -106,6 +106,17 @@
                                     FontSize="12"
                                     Foreground="#E4E4E7"
                                     CornerRadius="5" />
+                            <Button Content="🤖  AI &amp; LSP"
+                                    Command="{Binding SelectCategoryCommand}"
+                                    CommandParameter="AI"
+                                    HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Left"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    Padding="10,8"
+                                    FontSize="12"
+                                    Foreground="#E4E4E7"
+                                    CornerRadius="5" />
                             <Button Content="⌨️  Keyboard Shortcuts"
                                     Command="{Binding SelectCategoryCommand}"
                                     CommandParameter="Keymap"
@@ -168,6 +179,7 @@
                                     <CheckBox IsChecked="{Binding WordWrap, Mode=TwoWay}" Content="Enable Word Wrap by default" Foreground="#D4D4D8" FontSize="12" />
                                     <CheckBox IsChecked="{Binding ShowMinimap, Mode=TwoWay}" Content="Display Code Minimap overview" Foreground="#D4D4D8" FontSize="12" />
                                     <CheckBox IsChecked="{Binding ShowLineNumbers, Mode=TwoWay}" Content="Display Line Numbers in gutter" Foreground="#D4D4D8" FontSize="12" />
+                                    <CheckBox IsChecked="{Binding EnableVimMode, Mode=TwoWay}" Content="Enable Vim Modal Editing (Normal / Insert / Visual / Ex Commands)" Foreground="#D4D4D8" FontSize="12" />
                                 </StackPanel>
 
                                 <!-- TERMINAL PANEL CONTENT -->
@@ -257,6 +269,48 @@
                                             <TextBlock Text="{Binding AccentColorHex}" FontSize="12" FontWeight="Bold" Foreground="{Binding AccentColorHex}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </StackPanel>
+                                </StackPanel>
+
+                                <!-- AI & LSP PANEL CONTENT -->
+                                <StackPanel Spacing="14" IsVisible="{Binding $parent[Grid].((vm:SettingsModalViewModel)DataContext).ActiveCategory, Converter={x:Static ObjectConverters.Equal}, ConverterParameter='AI'}">
+                                    <CheckBox IsChecked="{Binding LspEnabled, Mode=TwoWay}" Content="Enable Language Server Protocol (LSP) Intelligence (F12, F2, Diagnostics)" Foreground="#D4D4D8" FontSize="12" />
+                                    <Separator Background="#27272A" />
+
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="AI Provider" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
+                                        <ComboBox ItemsSource="{Binding AvailableAiProviders}"
+                                                  SelectedItem="{Binding AiProvider, Mode=TwoWay}"
+                                                  HorizontalAlignment="Stretch"
+                                                  Background="#27272A"
+                                                  BorderBrush="#3F3F46" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="Endpoint URL (for Ollama / OpenAI-Compatible)" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
+                                        <TextBox Text="{Binding AiEndpointUrl, Mode=TwoWay}"
+                                                 Watermark="http://localhost:11434"
+                                                 FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="Model Name" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Content="Fetch Models" Command="{Binding FetchAiModelsCommand}" FontSize="11" Padding="8,3" Background="#3F3F46" Foreground="#FFFFFF" CornerRadius="4" />
+                                        </Grid>
+                                        <TextBox Text="{Binding AiModelName, Mode=TwoWay}"
+                                                 Watermark="e.g. qwen2.5-coder:7b, gpt-4o, claude-3-5-sonnet-latest, gemini-2.5-flash"
+                                                 FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Text="API Key (Required for Cloud Providers)" FontSize="12" FontWeight="SemiBold" Foreground="#D4D4D8" />
+                                        <TextBox Text="{Binding AiApiKey, Mode=TwoWay}"
+                                                 PasswordChar="•"
+                                                 Watermark="sk-... / AIza..."
+                                                 FontSize="12" Background="#27272A" BorderBrush="#3F3F46" Padding="8,5" />
+                                    </StackPanel>
+
+                                    <CheckBox IsChecked="{Binding AiEnableGhostText, Mode=TwoWay}" Content="Enable Inline Ghost-Text Autocomplete (or press Alt+\ on demand)" Foreground="#D4D4D8" FontSize="12" />
                                 </StackPanel>
 
                                 <!-- KEYMAP PANEL CONTENT -->

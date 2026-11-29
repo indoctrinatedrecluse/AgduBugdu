@@ -36,6 +36,10 @@ using AgduBugdu.Plugin.SqliteExplorer;
 using AgduBugdu.Plugin.ColorPicker;
 using AgduBugdu.Core.Settings;
 using AgduBugdu.Core.Keymap;
+using AgduBugdu.Core.Ai;
+using AgduBugdu.Core.Lsp;
+using AgduBugdu.Infrastructure.Ai;
+using AgduBugdu.Infrastructure.Lsp;
 using AgduBugdu.Infrastructure.Settings;
 using AgduBugdu.Plugin.TodoExplorer;
 using AgduBugdu.PluginContracts;
@@ -169,6 +173,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         SaveCurrentSession();
         _dockFactory?.TerminalTool?.OnClose();
+        _ = _lspManager.DisposeAsync();
+        _aiService.Dispose();
         _licenseService?.Dispose();
     }
 
@@ -183,6 +189,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly IRecentItemsManager _recentItemsManager;
     private readonly ISessionService _sessionService;
     private readonly IGitService _gitService;
+    private readonly LspManager _lspManager = new();
+    private readonly IAiService _aiService = new AiService();
     private readonly HashSet<EditorDocumentViewModel> _attachedDocuments = new();
     private readonly List<string> _recentlyClosedDocuments = new();
     private MarkdownLiveExtension? _markdownExtension;
@@ -195,6 +203,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public IRecentItemsManager RecentItemsManager => _recentItemsManager;
     public ISessionService SessionService => _sessionService;
     public ISettingsService SettingsService => _settingsService;
+    public MacroRecorder MacroRecorder { get; } = new();
+
+    [ObservableProperty]
+    private bool _isMacroRecording;
+
+    [ObservableProperty]
+    private bool _isVimModeEnabled;
+
+    [ObservableProperty]
+    private string _vimStatusBadge = "NORMAL";
 
     public ObservableCollection<RecentEntryViewModel> RecentMenuItems { get; } = new();
 
@@ -389,6 +407,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         HookSearch();
         HookGit();
         HookPanes();
+        HookLspAndAiTools();
         RegisterDefaultCommands();
         RefreshRecentItems();
 
@@ -776,6 +795,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _dockFactory.ExplorerTool.CsvPreviewRequested += (s, path) => OpenCsvPreview(path);
             _dockFactory.ExplorerTool.PdfPreviewRequested += (s, path) => OpenPdfPreview(path);
             _dockFactory.ExplorerTool.OpenFolderRequested += (s, e) => { _ = OpenFolderAsync(); };
+            _dockFactory.ExplorerTool.CompareFilesRequested += (s, pair) => CompareFiles(pair.LeftPath, pair.RightPath);
         }
     }
 
@@ -903,11 +923,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 {
                     Encoding = doc.EncodingName;
                 }
+                else if (e.PropertyName == nameof(EditorDocumentViewModel.VimModeBadge))
+                {
+                    VimStatusBadge = doc.VimModeBadge;
+                }
             };
 
             doc.TextDocument.TextChanged += (s, e) =>
             {
                 _dockFactory.OutlineTool?.UpdateSymbols(doc.FilePath, doc.GetText());
+                if (_settingsService?.CurrentSettings.Lsp.Enabled == true && !string.IsNullOrEmpty(doc.FilePath))
+                {
+                    _ = _lspManager.NotifyFileChangedAsync(doc.FilePath, doc.GetText());
+                }
                 SaveCurrentSession();
             };
 
@@ -922,7 +950,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     FocusSearch();
                 }
             };
+            doc.ResolveMergeConflictsRequested += (s, e) => OpenMergeConflictResolver(doc);
+            doc.VimExCommandRequested += (s, cmd) => ExecuteVimExCommand(doc, cmd);
+            doc.LspGoToDefinitionRequested += (s, e) => { _ = HandleLspGoToDefinitionAsync(doc); };
+            doc.LspFindReferencesRequested += (s, e) => { _ = HandleLspFindReferencesAsync(doc); };
+            doc.LspRenameRequested += (s, newName) => { _ = HandleLspRenameAsync(doc, newName); };
+            doc.LspCompletionRequested += (s, e) => { _ = HandleLspCompletionAsync(doc); };
+            doc.LspHoverRequested += (s, pos) => { _ = HandleLspHoverAsync(doc, pos.Line, pos.Column); };
+            doc.AiInlineEditSubmitted += (s, req) => { _ = HandleAiInlineEditAsync(doc, req.SelectedCode, req.Prompt); };
+            doc.AiGhostCompletionRequested += (s, e) => { _ = HandleAiGhostCompletionAsync(doc); };
         }
+
+        VimStatusBadge = doc.VimModeBadge;
 
         CursorPosition = $"Ln {doc.Line}, Col {doc.Column}";
         WordWrapStatus = doc.WordWrap ? "Wrap: On" : "Wrap: Off";
@@ -936,6 +975,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         _dockFactory.OutlineTool?.UpdateSymbols(doc.FilePath, doc.GetText());
         RefreshDocumentAuthorAndCodeLens(doc);
+
+        if (_settingsService?.CurrentSettings.Lsp.Enabled == true && !string.IsNullOrEmpty(doc.FilePath) && File.Exists(doc.FilePath))
+        {
+            _ = _lspManager.NotifyFileOpenedAsync(doc.FilePath, doc.GetText());
+        }
     }
 
     private async void RefreshDocumentAuthorAndCodeLens(EditorDocumentViewModel doc)
@@ -1078,10 +1122,52 @@ public partial class MainViewModel : ObservableObject, IDisposable
         CommandPalette.RegisterCommand("edit.moveLineDown", "Edit: Move Line Down", () => MoveLineDown(), "Alt+Down");
         CommandPalette.RegisterCommand("edit.duplicateLineUp", "Edit: Duplicate Line Up", () => DuplicateLineUp(), "Shift+Alt+Up");
         CommandPalette.RegisterCommand("edit.duplicateLineDown", "Edit: Duplicate Line Down", () => DuplicateLineDown(), "Shift+Alt+Down");
-        CommandPalette.RegisterCommand("edit.deleteLine", "Edit: Delete Line", () => DeleteLine(), "Ctrl+Shift+K");
+        CommandPalette.RegisterCommand("edit.deleteLine", "Edit: Delete Line", () => DeleteLine(), "Ctrl+Shift+L");
         CommandPalette.RegisterCommand("edit.joinLines", "Edit: Join Lines", () => JoinLines(), "Ctrl+Shift+J");
         CommandPalette.RegisterCommand("edit.transformUppercase", "Edit: Transform to Uppercase", () => TransformUppercase(), "Ctrl+Shift+U");
         CommandPalette.RegisterCommand("edit.transformLowercase", "Edit: Transform to Lowercase", () => TransformLowercase(), "Ctrl+U");
+        CommandPalette.RegisterCommand("edit.sortLinesAsc", "Edit: Sort Lines Ascending", () => SortLinesAscending());
+        CommandPalette.RegisterCommand("edit.sortLinesDesc", "Edit: Sort Lines Descending", () => SortLinesDescending());
+        CommandPalette.RegisterCommand("edit.sortLinesNumeric", "Edit: Sort Lines Numerically", () => SortLinesNumeric());
+        CommandPalette.RegisterCommand("edit.sortLinesCaseInsensitive", "Edit: Sort Lines Case-Insensitive", () => SortLinesCaseInsensitive());
+        CommandPalette.RegisterCommand("edit.deduplicateLines", "Edit: Remove Duplicate Lines", () => DeduplicateLines());
+        CommandPalette.RegisterCommand("edit.removeEmptyLines", "Edit: Remove Empty Lines", () => RemoveEmptyLines());
+        CommandPalette.RegisterCommand("edit.trimTrailingWhitespace", "Edit: Trim Trailing Whitespace", () => TrimTrailingWhitespace());
+        CommandPalette.RegisterCommand("edit.caseCamel", "Edit: Convert Case to camelCase", () => TransformToCamelCase());
+        CommandPalette.RegisterCommand("edit.casePascal", "Edit: Convert Case to PascalCase", () => TransformToPascalCase());
+        CommandPalette.RegisterCommand("edit.caseSnake", "Edit: Convert Case to snake_case", () => TransformToSnakeCase());
+        CommandPalette.RegisterCommand("edit.caseKebab", "Edit: Convert Case to kebab-case", () => TransformToKebabCase());
+        CommandPalette.RegisterCommand("edit.caseConstant", "Edit: Convert Case to CONSTANT_CASE", () => TransformToConstantCase());
+        CommandPalette.RegisterCommand("edit.caseTitle", "Edit: Convert Case to Title Case", () => TransformToTitleCase());
+        CommandPalette.RegisterCommand("edit.encodeBase64", "Edit: Base64 Encode Selection/Document", () => EncodeBase64());
+        CommandPalette.RegisterCommand("edit.decodeBase64", "Edit: Base64 Decode Selection/Document", () => DecodeBase64());
+        CommandPalette.RegisterCommand("edit.encodeUrl", "Edit: URL Encode Selection/Document", () => EncodeUrl());
+        CommandPalette.RegisterCommand("edit.decodeUrl", "Edit: URL Decode Selection/Document", () => DecodeUrl());
+        CommandPalette.RegisterCommand("edit.encodeHtml", "Edit: HTML Encode Selection/Document", () => EncodeHtml());
+        CommandPalette.RegisterCommand("edit.decodeHtml", "Edit: HTML Decode Selection/Document", () => DecodeHtml());
+        CommandPalette.RegisterCommand("edit.encodeHex", "Edit: Hex Encode Selection/Document", () => EncodeHex());
+        CommandPalette.RegisterCommand("edit.decodeHex", "Edit: Hex Decode Selection/Document", () => DecodeHex());
+        CommandPalette.RegisterCommand("edit.inspectJwt", "Edit: Decode & Inspect JWT Token", () => InspectJwtSelection());
+        CommandPalette.RegisterCommand("edit.formatJson", "Edit: Format / Beautify JSON", () => FormatJsonText());
+        CommandPalette.RegisterCommand("edit.minifyJson", "Edit: Minify JSON", () => MinifyJsonText());
+        CommandPalette.RegisterCommand("edit.formatXml", "Edit: Format / Beautify XML", () => FormatXmlText());
+        CommandPalette.RegisterCommand("edit.minifyXml", "Edit: Minify XML", () => MinifyXmlText());
+        CommandPalette.RegisterCommand("edit.toggleMacroRecord", "Macro: Start / Stop Recording", () => ToggleMacroRecording(), "Ctrl+Shift+R");
+        CommandPalette.RegisterCommand("edit.playMacro", "Macro: Play Last Recorded Macro", () => PlayLastMacro(), "Ctrl+Shift+Q");
+        CommandPalette.RegisterCommand("terminal.sendSelection", "Terminal: Send Selection / Line to Terminal", () => { _ = SendSelectionToTerminalAsync(); }, "Ctrl+Alt+Enter");
+        CommandPalette.RegisterCommand("edit.compareClipboard", "Compare: Active File with Clipboard", () => { _ = CompareWithClipboardAsync(); });
+        CommandPalette.RegisterCommand("edit.compareSaved", "Compare: Active File with Saved on Disk", () => CompareWithSavedOnDisk());
+        CommandPalette.RegisterCommand("edit.resolveConflicts", "Git: Resolve Merge Conflicts Visually", () => ResolveMergeConflictsInActiveFile());
+        CommandPalette.RegisterCommand("editor.toggleVimMode", "Editor: Toggle Vim Modal Editing Mode", () => ToggleVimMode(), "Ctrl+Alt+V");
+        CommandPalette.RegisterCommand("view.toggleProblems", "View: Focus Problems & Build Tasks", () => FocusDockable(_dockFactory.ProblemsTool));
+        CommandPalette.RegisterCommand("ai.chat", "View: Focus AI Coding Assistant", () => FocusAiChat(), "Ctrl+Alt+I");
+        CommandPalette.RegisterCommand("ai.inlineEdit", "AI: Inline Code Edit", () => GetActiveEditorDocument()?.OpenAiInlineEdit(), "Ctrl+K");
+        CommandPalette.RegisterCommand("ai.ghostTrigger", "AI: Trigger Inline Ghost Autocomplete", () => { var d = GetActiveEditorDocument(); if (d != null) _ = HandleAiGhostCompletionAsync(d); }, "Alt+OemBackslash");
+        CommandPalette.RegisterCommand("lsp.definition", "Code: Go to Definition (LSP)", () => { var d = GetActiveEditorDocument(); if (d != null) _ = HandleLspGoToDefinitionAsync(d); }, "F12");
+        CommandPalette.RegisterCommand("lsp.references", "Code: Find All References (LSP)", () => { var d = GetActiveEditorDocument(); if (d != null) _ = HandleLspFindReferencesAsync(d); }, "Shift+F12");
+        CommandPalette.RegisterCommand("lsp.rename", "Code: Rename Symbol (LSP)", () => GetActiveEditorDocument()?.OpenRenameOverlay(), "F2");
+        CommandPalette.RegisterCommand("lsp.completion", "Code: Trigger Code Completion (LSP)", () => { var d = GetActiveEditorDocument(); if (d != null) _ = HandleLspCompletionAsync(d); }, "Ctrl+Space");
+        CommandPalette.RegisterCommand("build.runTask", "Build: Run Project Build Task", () => RunWorkspaceBuildTask(), "Ctrl+Alt+B");
         CommandPalette.RegisterCommand("view.toggleWordWrap", "View: Toggle Word Wrap", () => ToggleWordWrap(), "Alt+Z");
         CommandPalette.RegisterCommand("view.toggleBottomPanel", "View: Toggle Bottom Panel", () => ToggleBottomPane(), "Ctrl+J");
         CommandPalette.RegisterCommand("view.resetPanes", "View: Reset Panel to Default sizes", () => ResetPaneLayout());
@@ -1187,10 +1273,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
 
         // Apply editor settings to all open documents
+        IsVimModeEnabled = settings.Editor.EnableVimMode;
         foreach (var doc in GetAllEditorDocuments())
         {
             doc.ApplySettings(settings.Editor);
         }
+        var active = GetActiveEditorDocument();
+        if (active != null) VimStatusBadge = active.VimModeBadge;
+        _dockFactory.AiChatTool?.RefreshProviderBadge();
     }
 
     [RelayCommand]
@@ -1254,6 +1344,597 @@ public partial class MainViewModel : ObservableObject, IDisposable
             doc.ToggleWordWrap();
             WordWrapStatus = doc.WordWrap ? "Wrap: On" : "Wrap: Off";
         }
+    }
+
+    // --- Phase 1: Text Power Tools, Macro Recorder & Terminal REPL ---
+
+    [RelayCommand] public void SortLinesAscending() { GetActiveEditorDocument()?.SortLinesAscending(); StatusMessage = "Sorted lines (ascending)"; }
+    [RelayCommand] public void SortLinesDescending() { GetActiveEditorDocument()?.SortLinesDescending(); StatusMessage = "Sorted lines (descending)"; }
+    [RelayCommand] public void SortLinesNumeric() { GetActiveEditorDocument()?.SortLinesNumeric(); StatusMessage = "Sorted lines (numeric)"; }
+    [RelayCommand] public void SortLinesCaseInsensitive() { GetActiveEditorDocument()?.SortLinesCaseInsensitive(); StatusMessage = "Sorted lines (case-insensitive)"; }
+    [RelayCommand] public void DeduplicateLines() { GetActiveEditorDocument()?.DeduplicateLines(); StatusMessage = "Removed duplicate lines"; }
+    [RelayCommand] public void RemoveEmptyLines() { GetActiveEditorDocument()?.RemoveEmptyLines(); StatusMessage = "Removed empty lines"; }
+    [RelayCommand] public void TrimTrailingWhitespace() { GetActiveEditorDocument()?.TrimTrailingWhitespace(); StatusMessage = "Trimmed trailing whitespace"; }
+
+    [RelayCommand] public void TransformToCamelCase() => GetActiveEditorDocument()?.TransformToCamelCase();
+    [RelayCommand] public void TransformToPascalCase() => GetActiveEditorDocument()?.TransformToPascalCase();
+    [RelayCommand] public void TransformToSnakeCase() => GetActiveEditorDocument()?.TransformToSnakeCase();
+    [RelayCommand] public void TransformToKebabCase() => GetActiveEditorDocument()?.TransformToKebabCase();
+    [RelayCommand] public void TransformToConstantCase() => GetActiveEditorDocument()?.TransformToConstantCase();
+    [RelayCommand] public void TransformToTitleCase() => GetActiveEditorDocument()?.TransformToTitleCase();
+
+    [RelayCommand] public void EncodeBase64() => GetActiveEditorDocument()?.EncodeBase64();
+    [RelayCommand] public void DecodeBase64() => GetActiveEditorDocument()?.DecodeBase64();
+    [RelayCommand] public void EncodeUrl() => GetActiveEditorDocument()?.EncodeUrl();
+    [RelayCommand] public void DecodeUrl() => GetActiveEditorDocument()?.DecodeUrl();
+    [RelayCommand] public void EncodeHtml() => GetActiveEditorDocument()?.EncodeHtml();
+    [RelayCommand] public void DecodeHtml() => GetActiveEditorDocument()?.DecodeHtml();
+    [RelayCommand] public void EncodeHex() => GetActiveEditorDocument()?.EncodeHex();
+    [RelayCommand] public void DecodeHex() => GetActiveEditorDocument()?.DecodeHex();
+    [RelayCommand] public void FormatJsonText() => GetActiveEditorDocument()?.FormatJsonText();
+    [RelayCommand] public void MinifyJsonText() => GetActiveEditorDocument()?.MinifyJsonText();
+    [RelayCommand] public void FormatXmlText() => GetActiveEditorDocument()?.FormatXmlText();
+    [RelayCommand] public void MinifyXmlText() => GetActiveEditorDocument()?.MinifyXmlText();
+
+    [RelayCommand]
+    public void InspectJwtSelection()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc == null) return;
+
+        string candidate = doc.SelectedLength > 0
+            ? (doc.GetSelectedTextFunc?.Invoke() ?? doc.GetSelectionOrCurrentLine(out _, out _))
+            : doc.GetSelectionOrCurrentLine(out _, out _);
+
+        var jwt = AgduBugdu.Core.Utilities.TextUtilitiesEngine.DecodeJwt(candidate);
+        if (!jwt.IsValid)
+        {
+            StatusMessage = jwt.ErrorMessage ?? "Invalid JWT token";
+            return;
+        }
+
+        string report =
+            $"// JWT Inspection Result\n" +
+            $"// Algorithm: {jwt.Algorithm}\n" +
+            $"// Issued At (UTC): {jwt.IssuedAt?.ToString("u") ?? "N/A"}\n" +
+            $"// Expires (UTC): {jwt.Expiration?.ToString("u") ?? "N/A"} {(jwt.IsExpired ? "[EXPIRED]" : "[VALID]")}\n\n" +
+            $"// Header:\n{jwt.HeaderJson}\n\n" +
+            $"// Payload:\n{jwt.PayloadJson}\n";
+
+        CreateNewDocument("jwt-decoded.json", report);
+        StatusMessage = jwt.IsExpired ? "JWT decoded (EXPIRED)" : "JWT decoded successfully";
+    }
+
+    [RelayCommand]
+    public void ToggleMacroRecording()
+    {
+        bool recording = MacroRecorder.ToggleRecording();
+        IsMacroRecording = recording;
+        StatusMessage = recording
+            ? "● Macro Recording started — press Ctrl+Shift+R to stop"
+            : $"■ Macro Recorded ({MacroRecorder.CurrentStepCount} step(s)) — press Ctrl+Shift+Q to replay";
+    }
+
+    [RelayCommand]
+    public void PlayLastMacro()
+    {
+        if (MacroRecorder.IsRecording)
+        {
+            MacroRecorder.StopRecording();
+            IsMacroRecording = false;
+        }
+
+        if (!MacroRecorder.HasMacro)
+        {
+            StatusMessage = "No macro recorded yet. Press Ctrl+Shift+R to record.";
+            return;
+        }
+
+        var doc = GetActiveEditorDocument();
+        if (doc != null)
+        {
+            doc.RequestMacroPlayback(MacroRecorder.LastMacro);
+            StatusMessage = $"Replayed macro ({MacroRecorder.LastMacro.Count} step(s))";
+        }
+    }
+
+    [RelayCommand]
+    public async Task SendSelectionToTerminalAsync()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc == null || _dockFactory.TerminalTool == null) return;
+
+        string text = doc.GetSelectionOrCurrentLine(out bool hadSelection, out int nextLine);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            StatusMessage = "Nothing to send to terminal.";
+            return;
+        }
+
+        FocusTerminal();
+        await _dockFactory.TerminalTool.ExecuteTextAsync(text);
+
+        if (!hadSelection && nextLine != doc.Line)
+        {
+            doc.NavigateTo(nextLine, 1);
+        }
+
+        StatusMessage = hadSelection ? "Sent selection to active terminal" : "Sent line to active terminal";
+    }
+
+    // --- Phase 2: Universal Diff, 3-Way Merge Conflicts & Vim Mode ---
+
+    public void CompareFiles(string leftPath, string rightPath)
+    {
+        if (!File.Exists(leftPath) || !File.Exists(rightPath))
+        {
+            StatusMessage = "Cannot compare: one or both files do not exist.";
+            return;
+        }
+
+        var diffDoc = new DiffDocumentViewModel();
+        diffDoc.LoadComparison(
+            Path.GetFileName(leftPath), File.ReadAllText(leftPath),
+            Path.GetFileName(rightPath), File.ReadAllText(rightPath),
+            leftPath, rightPath);
+
+        _dockFactory.AddDockable(_dockFactory.DocumentDock!, diffDoc);
+        _dockFactory.SetActiveDockable(diffDoc);
+        StatusMessage = $"Comparing {Path.GetFileName(leftPath)} ↔ {Path.GetFileName(rightPath)}";
+    }
+
+    [RelayCommand]
+    public async Task CompareWithClipboardAsync()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc == null) return;
+
+        var topLevel = GetTopLevel();
+        string? clipText = topLevel?.Clipboard != null ? await topLevel.Clipboard.GetTextAsync() : null;
+        if (clipText == null)
+        {
+            StatusMessage = "Clipboard does not contain text to compare.";
+            return;
+        }
+
+        var diffDoc = new DiffDocumentViewModel();
+        diffDoc.LoadComparison("Clipboard", clipText, doc.FileName, doc.GetText());
+        _dockFactory.AddDockable(_dockFactory.DocumentDock!, diffDoc);
+        _dockFactory.SetActiveDockable(diffDoc);
+        StatusMessage = $"Comparing Clipboard ↔ {doc.FileName}";
+    }
+
+    [RelayCommand]
+    public void CompareWithSavedOnDisk()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc == null || string.IsNullOrEmpty(doc.FilePath) || !File.Exists(doc.FilePath))
+        {
+            StatusMessage = "Active document is not saved on disk.";
+            return;
+        }
+
+        var diffDoc = new DiffDocumentViewModel();
+        diffDoc.LoadComparison($"{doc.FileName} (On Disk)", File.ReadAllText(doc.FilePath), $"{doc.FileName} (Working)", doc.GetText());
+        _dockFactory.AddDockable(_dockFactory.DocumentDock!, diffDoc);
+        _dockFactory.SetActiveDockable(diffDoc);
+        StatusMessage = $"Comparing {doc.FileName} (Disk ↔ Working)";
+    }
+
+    [RelayCommand]
+    public void ResolveMergeConflictsInActiveFile()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc == null) return;
+        OpenMergeConflictResolver(doc);
+    }
+
+    public void OpenMergeConflictResolver(EditorDocumentViewModel doc)
+    {
+        string text = doc.GetText();
+        if (!TextDiffEngine.HasMergeConflicts(text))
+        {
+            StatusMessage = $"No Git merge conflict markers found in {doc.FileName}.";
+            return;
+        }
+
+        var diffDoc = new DiffDocumentViewModel();
+        diffDoc.LoadMergeConflicts(doc.FileName, text, doc.FilePath);
+        diffDoc.MergeApplied += (s, args) =>
+        {
+            doc.SetText(args.ResolvedText);
+            if (!string.IsNullOrEmpty(args.FilePath) && File.Exists(args.FilePath))
+            {
+                doc.Save();
+            }
+            doc.RefreshMergeConflictState();
+            StatusMessage = $"Merge resolution applied to {doc.FileName}.";
+        };
+
+        _dockFactory.AddDockable(_dockFactory.DocumentDock!, diffDoc);
+        _dockFactory.SetActiveDockable(diffDoc);
+        StatusMessage = $"Opened Visual Merge Conflict Resolver for {doc.FileName}";
+    }
+
+    [RelayCommand]
+    public void ToggleVimMode()
+    {
+        IsVimModeEnabled = !IsVimModeEnabled;
+        if (_settingsService != null)
+        {
+            _settingsService.CurrentSettings.Editor.EnableVimMode = IsVimModeEnabled;
+            _settingsService.SaveSettings(_settingsService.CurrentSettings);
+        }
+
+        foreach (var doc in GetAllEditorDocuments())
+        {
+            doc.IsVimModeEnabled = IsVimModeEnabled;
+            if (!IsVimModeEnabled)
+            {
+                doc.VimEngine.ResetToNormal();
+            }
+            doc.RefreshVimStatus();
+        }
+
+        var active = GetActiveEditorDocument();
+        VimStatusBadge = active?.VimModeBadge ?? "NORMAL";
+        StatusMessage = IsVimModeEnabled ? "Vim Modal Editing enabled (Esc = Normal, i = Insert, :w = Save)" : "Vim Modal Editing disabled";
+    }
+
+    private async void ExecuteVimExCommand(EditorDocumentViewModel doc, string cmd)
+    {
+        switch (cmd)
+        {
+            case "w":
+                await SaveFileAsync();
+                break;
+            case "q":
+                CloseActiveTab();
+                break;
+            case "q!":
+                CloseActiveTab();
+                break;
+            case "wq":
+            case "x":
+                await SaveFileAsync();
+                CloseActiveTab();
+                break;
+            case "set nu":
+            case "set number":
+                doc.ShowLineNumbers = true;
+                StatusMessage = "Vim: line numbers enabled";
+                break;
+            case "set nonu":
+            case "set nonumber":
+                doc.ShowLineNumbers = false;
+                StatusMessage = "Vim: line numbers disabled";
+                break;
+            default:
+                StatusMessage = $"Unknown Vim command: :{cmd}";
+                break;
+        }
+    }
+
+    // --- Phase 3: LSP Intelligence, Native AI Engine & Build Tasks ---
+
+    private void HookLspAndAiTools()
+    {
+        _lspManager.DiagnosticsUpdated += (s, filePath) =>
+        {
+            var all = _lspManager.GetAllDiagnostics();
+            var forFile = _lspManager.GetDiagnosticsForFile(filePath);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                _dockFactory.ProblemsTool?.UpdateDiagnostics(all);
+                foreach (var openDoc in GetAllEditorDocuments())
+                {
+                    if (string.Equals(openDoc.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        openDoc.UpdateDiagnostics(forFile);
+                    }
+                }
+            });
+        };
+
+        _lspManager.ServerStatusChanged += (s, status) =>
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (_dockFactory.ProblemsTool != null)
+                    _dockFactory.ProblemsTool.LspStatusText = status;
+                StatusMessage = status;
+            });
+        };
+
+        if (_dockFactory.ProblemsTool != null)
+        {
+            _dockFactory.ProblemsTool.DiagnosticSelected += (s, diag) =>
+            {
+                if (!string.IsNullOrEmpty(diag.FilePath) && File.Exists(diag.FilePath))
+                {
+                    OpenFile(diag.FilePath, diag.OneBasedLine, diag.OneBasedColumn);
+                }
+            };
+            _dockFactory.ProblemsTool.BuildDiagnosticsUpdated += (s, list) =>
+            {
+                foreach (var grp in list.GroupBy(d => d.FilePath, StringComparer.OrdinalIgnoreCase))
+                {
+                    _lspManager.SetDiagnosticsForFile(grp.Key, grp.ToList());
+                }
+            };
+        }
+
+        if (_dockFactory.AiChatTool != null)
+        {
+            _dockFactory.AiChatTool.GetSettingsFunc = () => _settingsService.CurrentSettings.Ai;
+            _dockFactory.AiChatTool.GetWorkspaceRootFunc = () => _workspaceService.CurrentDirectory;
+            _dockFactory.AiChatTool.GetActiveDocumentContextFunc = () =>
+            {
+                var d = GetActiveEditorDocument();
+                if (d == null) return null;
+                string sel = d.SelectedLength > 0 ? (d.GetSelectedTextFunc?.Invoke() ?? string.Empty) : string.Empty;
+                return (d.FilePath, d.GetText(), sel);
+            };
+            _dockFactory.AiChatTool.InsertCodeRequested += (s, code) =>
+            {
+                GetActiveEditorDocument()?.InsertText(code);
+                StatusMessage = "Inserted AI code snippet at cursor.";
+            };
+            _dockFactory.AiChatTool.OpenAiSettingsRequested += (s, e) => OpenSettings("AI");
+            _dockFactory.AiChatTool.RefreshProviderBadge();
+        }
+    }
+
+    [RelayCommand]
+    public void FocusProblems()
+    {
+        _dockFactory.RestoreBottomPane(_dockFactory.ProblemsTool);
+        StatusMessage = "Focused Problems & Build Tasks";
+    }
+
+    [RelayCommand]
+    public void FocusAiChat()
+    {
+        _dockFactory.RestoreLeftPane(_dockFactory.AiChatTool);
+        StatusMessage = "Focused AI Coding Assistant";
+    }
+
+    [RelayCommand]
+    public void RunWorkspaceBuildTask()
+    {
+        if (_dockFactory.ProblemsTool == null) return;
+        _dockFactory.RestoreBottomPane(_dockFactory.ProblemsTool);
+        _ = _dockFactory.ProblemsTool.RunSelectedTaskAsync();
+    }
+
+    [RelayCommand]
+    public void TriggerLspDefinition()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc != null) _ = HandleLspGoToDefinitionAsync(doc);
+    }
+
+    [RelayCommand]
+    public void TriggerLspReferences()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc != null) _ = HandleLspFindReferencesAsync(doc);
+    }
+
+    [RelayCommand]
+    public void TriggerLspRename() => GetActiveEditorDocument()?.OpenRenameOverlay();
+
+    [RelayCommand]
+    public void TriggerLspCompletion()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc != null) _ = HandleLspCompletionAsync(doc);
+    }
+
+    [RelayCommand]
+    public void TriggerAiInlineEdit() => GetActiveEditorDocument()?.OpenAiInlineEdit();
+
+    [RelayCommand]
+    public void TriggerAiGhostCompletion()
+    {
+        var doc = GetActiveEditorDocument();
+        if (doc != null) _ = HandleAiGhostCompletionAsync(doc);
+    }
+
+    private async Task HandleLspGoToDefinitionAsync(EditorDocumentViewModel doc)
+    {
+        if (string.IsNullOrEmpty(doc.FilePath) || _settingsService.CurrentSettings.Lsp.Enabled == false)
+        {
+            StatusMessage = "LSP requires a saved file and LSP enabled in Settings.";
+            return;
+        }
+
+        var client = await _lspManager.EnsureClientForFileAsync(doc.FilePath);
+        if (client == null) return;
+
+        var locations = await client.GetDefinitionAsync(doc.FilePath, doc.Line, doc.Column);
+        if (locations.Count > 0)
+        {
+            var first = locations[0];
+            OpenFile(first.FilePath, first.Range.Start.Line + 1, first.Range.Start.Character + 1);
+            StatusMessage = $"Jumped to definition in {Path.GetFileName(first.FilePath)}:{first.Range.Start.Line + 1}";
+        }
+        else
+        {
+            StatusMessage = "No definition found by LSP.";
+        }
+    }
+
+    private async Task HandleLspFindReferencesAsync(EditorDocumentViewModel doc)
+    {
+        if (string.IsNullOrEmpty(doc.FilePath)) return;
+        var client = await _lspManager.EnsureClientForFileAsync(doc.FilePath);
+        if (client == null) return;
+
+        var refs = await client.GetReferencesAsync(doc.FilePath, doc.Line, doc.Column);
+        if (refs.Count == 0)
+        {
+            StatusMessage = "No references returned by LSP.";
+            return;
+        }
+
+        var diags = refs.Select(r => new LspDiagnostic
+        {
+            FilePath = r.FilePath,
+            Range = r.Range,
+            Severity = LspDiagnosticSeverity.Information,
+            Source = "Reference",
+            Message = $"Symbol reference ({Path.GetFileName(r.FilePath)}:{r.Range.Start.Line + 1})"
+        }).ToList();
+
+        _dockFactory.ProblemsTool?.UpdateDiagnostics(diags);
+        FocusProblems();
+        StatusMessage = $"Found {refs.Count} reference(s)";
+    }
+
+    private async Task HandleLspRenameAsync(EditorDocumentViewModel doc, string newName)
+    {
+        if (string.IsNullOrEmpty(doc.FilePath)) return;
+        var client = await _lspManager.EnsureClientForFileAsync(doc.FilePath);
+        if (client == null) return;
+
+        var wsEdit = await client.RenameSymbolAsync(doc.FilePath, doc.Line, doc.Column, newName);
+        if (wsEdit == null || wsEdit.Changes.Count == 0)
+        {
+            StatusMessage = "LSP returned no edits for rename.";
+            return;
+        }
+
+        int totalEdits = 0;
+        foreach (var kvp in wsEdit.Changes)
+        {
+            string targetPath = kvp.Key;
+            var edits = kvp.Value
+                .OrderByDescending(e => e.Range.Start.Line)
+                .ThenByDescending(e => e.Range.Start.Character)
+                .ToList();
+
+            var openDoc = GetAllEditorDocuments().FirstOrDefault(d => string.Equals(d.FilePath, targetPath, StringComparison.OrdinalIgnoreCase));
+            if (openDoc != null)
+            {
+                ApplyLspEditsToTextDocument(openDoc.TextDocument, edits);
+                openDoc.CheckModified();
+                totalEdits += edits.Count;
+            }
+            else if (File.Exists(targetPath))
+            {
+                var td = new AvaloniaEdit.Document.TextDocument(File.ReadAllText(targetPath));
+                ApplyLspEditsToTextDocument(td, edits);
+                File.WriteAllText(targetPath, td.Text);
+                totalEdits += edits.Count;
+            }
+        }
+
+        StatusMessage = $"Renamed symbol to '{newName}' ({totalEdits} edit(s) across {wsEdit.Changes.Count} file(s))";
+    }
+
+    private static void ApplyLspEditsToTextDocument(AvaloniaEdit.Document.TextDocument td, List<LspTextEdit> descendingEdits)
+    {
+        td.BeginUpdate();
+        try
+        {
+            foreach (var edit in descendingEdits)
+            {
+                int sLine = Math.Clamp(edit.Range.Start.Line + 1, 1, td.LineCount);
+                int eLine = Math.Clamp(edit.Range.End.Line + 1, 1, td.LineCount);
+                var sDocLine = td.GetLineByNumber(sLine);
+                var eDocLine = td.GetLineByNumber(eLine);
+                int startOff = Math.Clamp(sDocLine.Offset + edit.Range.Start.Character, sDocLine.Offset, sDocLine.EndOffset);
+                int endOff = Math.Clamp(eDocLine.Offset + edit.Range.End.Character, eDocLine.Offset, eDocLine.EndOffset);
+                if (endOff >= startOff)
+                {
+                    td.Replace(startOff, endOff - startOff, edit.NewText);
+                }
+            }
+        }
+        finally
+        {
+            td.EndUpdate();
+        }
+    }
+
+    private async Task HandleLspCompletionAsync(EditorDocumentViewModel doc)
+    {
+        if (string.IsNullOrEmpty(doc.FilePath)) return;
+        var client = await _lspManager.EnsureClientForFileAsync(doc.FilePath);
+        if (client == null) return;
+
+        var items = await client.GetCompletionsAsync(doc.FilePath, doc.Line, doc.Column);
+        doc.LspCompletions.Clear();
+        foreach (var item in items.Take(40))
+        {
+            doc.LspCompletions.Add(item);
+        }
+
+        doc.IsLspCompletionVisible = doc.LspCompletions.Count > 0;
+        if (!doc.IsLspCompletionVisible)
+        {
+            StatusMessage = "No completion items available at cursor.";
+        }
+    }
+
+    private async Task HandleLspHoverAsync(EditorDocumentViewModel doc, int line, int col)
+    {
+        if (string.IsNullOrEmpty(doc.FilePath)) return;
+        var client = await _lspManager.EnsureClientForFileAsync(doc.FilePath);
+        if (client == null) return;
+
+        string? hover = await client.GetHoverAsync(doc.FilePath, line, col);
+        if (!string.IsNullOrWhiteSpace(hover))
+        {
+            doc.HoverTooltipText = hover;
+            doc.IsHoverTooltipVisible = true;
+        }
+    }
+
+    private async Task HandleAiInlineEditAsync(EditorDocumentViewModel doc, string targetCode, string prompt)
+    {
+        var resp = await _aiService.EditCodeAsync(_settingsService.CurrentSettings.Ai, doc.FilePath, targetCode, prompt);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            doc.IsAiInlineBusy = false;
+            if (resp.Success)
+            {
+                doc.AiInlineProposedCode = resp.Content;
+                doc.HasAiInlineProposal = true;
+                doc.AiInlineStatus = $"Ready ({resp.ModelUsed})";
+            }
+            else
+            {
+                doc.HasAiInlineProposal = false;
+                doc.AiInlineStatus = $"⚠ {resp.ErrorMessage}";
+            }
+        });
+    }
+
+    private async Task HandleAiGhostCompletionAsync(EditorDocumentViewModel doc)
+    {
+        string full = doc.GetText();
+        int offset = Math.Clamp(doc.CaretOffset, 0, full.Length);
+        string prefix = full.Substring(0, offset);
+        string suffix = full.Substring(offset);
+
+        StatusMessage = "AI: Requesting inline completion...";
+        var resp = await _aiService.CompleteInlineAsync(_settingsService.CurrentSettings.Ai, doc.FilePath, prefix, suffix);
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (resp.Success && !string.IsNullOrEmpty(resp.Content))
+            {
+                doc.GhostSuggestionOffset = Math.Clamp(doc.CaretOffset, 0, doc.GetText().Length);
+                doc.GhostSuggestion = resp.Content;
+                StatusMessage = "AI ghost completion ready (Tab to accept, Esc to dismiss)";
+            }
+            else
+            {
+                doc.DismissGhostText();
+                StatusMessage = resp.ErrorMessage ?? "No inline completion returned.";
+            }
+        });
     }
 
     [RelayCommand]
@@ -1667,19 +2348,53 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             var activeDoc = GetActiveEditorDocument();
             session.ActiveDocumentPath = activeDoc?.FilePath;
+            session.ActiveDocumentId = activeDoc?.DocumentId;
+
+            var activeSwaps = new List<string>();
+
+            DocumentSessionData BuildDocData(EditorDocumentViewModel doc)
+            {
+                bool isUntitled = string.IsNullOrEmpty(doc.FilePath);
+                bool needsSwap = doc.IsModified || (isUntitled && !doc.IsDefaultWelcomeBuffer);
+                string? swapPath = null;
+                if (needsSwap)
+                {
+                    swapPath = _sessionService.SaveSwapBuffer(doc.DocumentId, doc.GetText());
+                    doc.SwapFilePath = swapPath;
+                    activeSwaps.Add(swapPath);
+                }
+                else if (!string.IsNullOrEmpty(doc.SwapFilePath))
+                {
+                    _sessionService.DeleteSwapBuffer(doc.SwapFilePath);
+                    doc.SwapFilePath = null;
+                }
+
+                return new DocumentSessionData
+                {
+                    DocumentId = doc.DocumentId,
+                    FilePath = doc.FilePath,
+                    FileName = doc.FileName,
+                    IsUntitled = isUntitled,
+                    IsDirty = doc.IsModified,
+                    SwapFilePath = swapPath,
+                    EncodingName = doc.EncodingName,
+                    LineEnding = doc.LineEnding,
+                    CaretLine = doc.Line,
+                    CaretColumn = doc.Column,
+                    IsPinned = doc.IsPinned
+                };
+            }
 
             if (_dockFactory.DocumentDock?.VisibleDockables != null)
             {
                 foreach (var doc in _dockFactory.DocumentDock.VisibleDockables.OfType<EditorDocumentViewModel>())
                 {
-                    if (!string.IsNullOrEmpty(doc.FilePath) && File.Exists(doc.FilePath))
+                    if (doc.IsDefaultWelcomeBuffer && !doc.IsModified)
+                        continue;
+
+                    if (doc.IsUntitled || File.Exists(doc.FilePath))
                     {
-                        session.PrimaryDocuments.Add(new DocumentSessionData
-                        {
-                            FilePath = doc.FilePath,
-                            CaretLine = doc.Line,
-                            CaretColumn = doc.Column
-                        });
+                        session.PrimaryDocuments.Add(BuildDocData(doc));
                     }
                 }
             }
@@ -1688,19 +2403,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 foreach (var doc in _dockFactory.SecondaryDocumentDock.VisibleDockables.OfType<EditorDocumentViewModel>())
                 {
-                    if (!string.IsNullOrEmpty(doc.FilePath) && File.Exists(doc.FilePath))
+                    if (doc.IsUntitled || File.Exists(doc.FilePath))
                     {
-                        session.SecondaryDocuments.Add(new DocumentSessionData
-                        {
-                            FilePath = doc.FilePath,
-                            CaretLine = doc.Line,
-                            CaretColumn = doc.Column
-                        });
+                        session.SecondaryDocuments.Add(BuildDocData(doc));
                     }
                 }
             }
 
             _sessionService.SaveSession(session);
+            _sessionService.PruneOrphanedSwapBuffers(activeSwaps);
         }
         catch { }
     }
@@ -1724,11 +2435,74 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     : Orientation.Horizontal);
             }
 
-            foreach (var docData in session.PrimaryDocuments)
+            EditorDocumentViewModel? RestoreDocIntoDock(DocumentSessionData docData, IDocumentDock targetDock)
             {
-                if (File.Exists(docData.FilePath))
+                EditorDocumentViewModel? doc = null;
+                if (!docData.IsUntitled && !string.IsNullOrEmpty(docData.FilePath) && File.Exists(docData.FilePath))
                 {
-                    OpenFile(docData.FilePath, docData.CaretLine, docData.CaretColumn);
+                    doc = targetDock.VisibleDockables?
+                        .OfType<EditorDocumentViewModel>()
+                        .FirstOrDefault(d => string.Equals(d.FilePath, docData.FilePath, StringComparison.OrdinalIgnoreCase));
+
+                    if (doc == null)
+                    {
+                        doc = EditorDocumentViewModel.FromFile(docData.FilePath);
+                        if (_settingsService?.CurrentSettings != null)
+                            doc.ApplySettings(_settingsService.CurrentSettings.Editor);
+                        AttachDocumentEvents(doc);
+                        _dockFactory.AddDockable(targetDock, doc);
+                    }
+                }
+                else if (docData.IsUntitled)
+                {
+                    doc = new EditorDocumentViewModel
+                    {
+                        DocumentId = string.IsNullOrEmpty(docData.DocumentId) ? Guid.NewGuid().ToString("N") : docData.DocumentId,
+                        FileName = string.IsNullOrEmpty(docData.FileName) ? "Scratchpad.txt" : docData.FileName,
+                        Title = string.IsNullOrEmpty(docData.FileName) ? "Scratchpad.txt" : docData.FileName
+                    };
+                    if (_settingsService?.CurrentSettings != null)
+                        doc.ApplySettings(_settingsService.CurrentSettings.Editor);
+                    AttachDocumentEvents(doc);
+                    _dockFactory.AddDockable(targetDock, doc);
+                }
+
+                if (doc != null)
+                {
+                    doc.DocumentId = string.IsNullOrEmpty(docData.DocumentId) ? doc.DocumentId : docData.DocumentId;
+                    doc.IsPinned = docData.IsPinned;
+                    if (!string.IsNullOrEmpty(docData.SwapFilePath))
+                    {
+                        var swapContent = _sessionService.LoadSwapBuffer(docData.SwapFilePath);
+                        if (swapContent != null)
+                        {
+                            doc.SwapFilePath = docData.SwapFilePath;
+                            doc.RestoreUnsavedContent(swapContent);
+                        }
+                    }
+                    doc.NavigateTo(docData.CaretLine, docData.CaretColumn);
+                }
+
+                return doc;
+            }
+
+            EditorDocumentViewModel? docToFocus = null;
+            bool restoredAny = false;
+
+            if (_dockFactory.DocumentDock != null)
+            {
+                foreach (var docData in session.PrimaryDocuments)
+                {
+                    var restored = RestoreDocIntoDock(docData, _dockFactory.DocumentDock);
+                    if (restored != null)
+                    {
+                        restoredAny = true;
+                        if (restored.DocumentId == session.ActiveDocumentId ||
+                            (!string.IsNullOrEmpty(session.ActiveDocumentPath) && string.Equals(restored.FilePath, session.ActiveDocumentPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            docToFocus = restored;
+                        }
+                    }
                 }
             }
 
@@ -1736,22 +2510,37 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 foreach (var docData in session.SecondaryDocuments)
                 {
-                    if (File.Exists(docData.FilePath))
+                    var restored = RestoreDocIntoDock(docData, _dockFactory.SecondaryDocumentDock);
+                    if (restored != null)
                     {
-                        var doc = EditorDocumentViewModel.FromFile(docData.FilePath);
-                        AttachDocumentEvents(doc);
-                        doc.NavigateTo(docData.CaretLine, docData.CaretColumn);
-                        _dockFactory.AddDockable(_dockFactory.SecondaryDocumentDock, doc);
+                        restoredAny = true;
+                        if (restored.DocumentId == session.ActiveDocumentId ||
+                            (!string.IsNullOrEmpty(session.ActiveDocumentPath) && string.Equals(restored.FilePath, session.ActiveDocumentPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            docToFocus = restored;
+                        }
                     }
                 }
             }
 
-            if (!string.IsNullOrEmpty(session.ActiveDocumentPath) && File.Exists(session.ActiveDocumentPath))
+            // Remove untouched default Welcome tab if we restored user documents
+            if (restoredAny && _dockFactory.DocumentDock?.VisibleDockables != null)
             {
-                OpenFile(session.ActiveDocumentPath);
+                var welcome = _dockFactory.DocumentDock.VisibleDockables
+                    .OfType<EditorDocumentViewModel>()
+                    .FirstOrDefault(d => d.IsDefaultWelcomeBuffer && !d.IsModified);
+                if (welcome != null)
+                {
+                    _dockFactory.DocumentDock.VisibleDockables.Remove(welcome);
+                }
             }
 
-            StatusMessage = "Restored previous workspace session.";
+            if (docToFocus != null)
+            {
+                _dockFactory.SetActiveDockable(docToFocus);
+            }
+
+            StatusMessage = "Restored previous workspace session & unsaved buffers.";
         }
         catch { }
     }
@@ -1822,6 +2611,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var activeDoc = GetActiveEditorDocument();
         if (activeDoc == null) return;
+
+        if (!string.IsNullOrEmpty(activeDoc.SwapFilePath))
+        {
+            _sessionService.DeleteSwapBuffer(activeDoc.SwapFilePath);
+            activeDoc.SwapFilePath = null;
+        }
 
         if (!string.IsNullOrEmpty(activeDoc.FilePath))
         {
@@ -1938,6 +2733,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _dockFactory.SearchTool?.SetWorkspace(folderPath);
         _dockFactory.GitTool?.SetWorkspace(folderPath);
         _dockFactory.TerminalTool?.Restart(folderPath);
+        _lspManager.WorkspaceRoot = folderPath;
+        _dockFactory.ProblemsTool?.SetWorkspace(folderPath);
 
         _recentItemsManager.AddRecentFolder(folderPath);
         RefreshRecentItems();
@@ -2133,7 +2930,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task SaveFileAsync()
     {
-        if (_dockFactory.DocumentDock?.ActiveDockable is EditorDocumentViewModel activeDoc)
+        var activeDoc = GetActiveEditorDocument();
+        if (activeDoc != null)
         {
             if (string.IsNullOrEmpty(activeDoc.FilePath))
             {
@@ -2142,8 +2940,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
             else
             {
                 activeDoc.Save();
+                if (!string.IsNullOrEmpty(activeDoc.SwapFilePath))
+                {
+                    _sessionService.DeleteSwapBuffer(activeDoc.SwapFilePath);
+                    activeDoc.SwapFilePath = null;
+                }
+                SaveCurrentSession();
                 StatusMessage = $"Saved {activeDoc.FileName}";
                 _editorService.NotifySaved(activeDoc.FilePath);
+                if (_settingsService?.CurrentSettings.Lsp.Enabled == true)
+                {
+                    _ = _lspManager.NotifyFileSavedAsync(activeDoc.FilePath, activeDoc.GetText());
+                }
                 _recentItemsManager.AddRecentFile(activeDoc.FilePath);
                 RefreshRecentItems();
                 _ = _dockFactory.GitTool?.RefreshAsync();
@@ -2154,7 +2962,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     [RelayCommand]
     public async Task SaveFileAsAsync()
     {
-        if (_dockFactory.DocumentDock?.ActiveDockable is EditorDocumentViewModel activeDoc)
+        var activeDoc = GetActiveEditorDocument();
+        if (activeDoc != null)
         {
             var topLevel = GetTopLevel();
             if (topLevel?.StorageProvider == null)
@@ -2170,6 +2979,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 var newPath = file.Path.LocalPath;
                 activeDoc.SaveAs(newPath);
+                if (!string.IsNullOrEmpty(activeDoc.SwapFilePath))
+                {
+                    _sessionService.DeleteSwapBuffer(activeDoc.SwapFilePath);
+                    activeDoc.SwapFilePath = null;
+                }
+                SaveCurrentSession();
                 StatusMessage = $"Saved as {activeDoc.FileName}";
                 _editorService.NotifySaved(newPath);
                 _recentItemsManager.AddRecentFile(newPath);

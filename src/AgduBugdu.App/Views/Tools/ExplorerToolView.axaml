@@ -81,6 +81,15 @@
                                           IsVisible="{Binding IsPdfFile, FallbackValue=False}"
                                           Command="{Binding $parent[TreeView].((vm:ExplorerToolViewModel)DataContext).OpenPdfPreviewCommand}"
                                           CommandParameter="{Binding}" />
+                                <Separator />
+                                <MenuItem Header="Select for Compare"
+                                          IsVisible="{Binding !IsDirectory}"
+                                          Command="{Binding $parent[TreeView].((vm:ExplorerToolViewModel)DataContext).SelectForCompareCommand}"
+                                          CommandParameter="{Binding}" />
+                                <MenuItem Header="{Binding $parent[TreeView].((vm:ExplorerToolViewModel)DataContext).CompareWithAnchorHeader}"
+                                          IsVisible="{Binding $parent[TreeView].((vm:ExplorerToolViewModel)DataContext).HasCompareAnchor}"
+                                          Command="{Binding $parent[TreeView].((vm:ExplorerToolViewModel)DataContext).CompareWithSelectedCommand}"
+                                          CommandParameter="{Binding}" />
                             </ContextMenu>
                         </StackPanel.ContextMenu>
                         <!-- Icon (📁 or 📄) -->

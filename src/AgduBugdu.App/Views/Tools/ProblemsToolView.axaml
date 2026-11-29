@@ -1,0 +1,93 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AgduBugdu.App.ViewModels.Tools"
+             xmlns:lsp="using:AgduBugdu.Core.Lsp"
+             xmlns:tasks="using:AgduBugdu.Core.Tasks"
+             x:Class="AgduBugdu.App.Views.Tools.ProblemsToolView"
+             x:DataType="vm:ProblemsToolViewModel">
+
+    <Grid RowDefinitions="Auto,*,Auto" Background="#1E1E1E">
+        <!-- Toolbar: Diagnostics summary + Workspace Build Task Runner -->
+        <Border Grid.Row="0" Background="#252526" BorderBrush="#333333" BorderThickness="0,0,0,1" Padding="10,6">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding SummaryText}" FontSize="11.5" FontWeight="SemiBold" Foreground="#E2E8F0" VerticalAlignment="Center" />
+                    <Border Background="#1E293B" CornerRadius="4" Padding="6,2">
+                        <TextBlock Text="{Binding LspStatusText}" FontSize="10.5" Foreground="#38BDF8" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <ComboBox ItemsSource="{Binding DiscoveredTasks}"
+                              SelectedItem="{Binding SelectedTask, Mode=TwoWay}"
+                              MinWidth="200"
+                              FontSize="11"
+                              Background="#1E1E1E"
+                              BorderBrush="#3F3F46">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="tasks:WorkspaceTaskDefinition">
+                                <TextBlock Text="{Binding Name}" FontSize="11" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Content="▶ Run Task"
+                            Command="{Binding RunSelectedTaskCommand}"
+                            IsEnabled="{Binding !IsTaskRunning}"
+                            Background="#065F46" Foreground="#FFFFFF"
+                            Padding="10,4" CornerRadius="4" FontSize="11" FontWeight="SemiBold" />
+                    <Button Content="Clear"
+                            Command="{Binding ClearDiagnosticsCommand}"
+                            Background="#333333" Foreground="#D4D4D8"
+                            Padding="8,4" CornerRadius="4" FontSize="11" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Diagnostics List + Task Output Split -->
+        <Grid Grid.Row="1" ColumnDefinitions="1.4*,1,*">
+            <ListBox Grid.Column="0"
+                     ItemsSource="{Binding Diagnostics}"
+                     Background="Transparent"
+                     Padding="4">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="lsp:LspDiagnostic">
+                        <Button Background="Transparent"
+                                BorderThickness="0"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Left"
+                                Padding="6,4"
+                                Command="{Binding $parent[ListBox].((vm:ProblemsToolViewModel)DataContext).NavigateToDiagnosticCommand}"
+                                CommandParameter="{Binding}">
+                            <Grid ColumnDefinitions="24,*,Auto">
+                                <TextBlock Grid.Column="0" Text="{Binding SeverityIcon}" FontSize="12" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Text="{Binding Message}" FontSize="12" Foreground="#F4F4F5" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding FilePath}" FontSize="10.5" Foreground="#94A3B8" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Border Grid.Column="2" Background="#27272A" CornerRadius="3" Padding="6,2" VerticalAlignment="Center" Margin="8,0,0,0">
+                                    <TextBlock FontSize="10.5" Foreground="#A1A1AA">
+                                        <Run Text="Ln " /><Run Text="{Binding OneBasedLine}" /><Run Text=":" /><Run Text="{Binding OneBasedColumn}" />
+                                    </TextBlock>
+                                </Border>
+                            </Grid>
+                        </Button>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <Rectangle Grid.Column="1" Fill="#2D2D30" Width="1" />
+
+            <TextBox Grid.Column="2"
+                     Text="{Binding TaskOutputLog, Mode=OneWay}"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     FontFamily="Cascadia Code, Consolas, monospace"
+                     FontSize="11.5"
+                     Background="#141417"
+                     Foreground="#D4D4D8"
+                     BorderThickness="0"
+                     Padding="8"
+                     Watermark="Task output &amp; compiler messages appear here..." />
+        </Grid>
+    </Grid>
+</UserControl>

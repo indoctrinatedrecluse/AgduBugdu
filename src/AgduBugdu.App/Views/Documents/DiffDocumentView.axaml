@@ -1,0 +1,163 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AgduBugdu.App.ViewModels.Documents"
+             xmlns:text="using:AgduBugdu.Core.Text"
+             x:Class="AgduBugdu.App.Views.Documents.DiffDocumentView"
+             x:DataType="vm:DiffDocumentViewModel">
+
+    <Grid RowDefinitions="Auto,*" Background="#1E1E1E">
+        <!-- Toolbar Header -->
+        <Border Grid.Row="0" Background="#252526" BorderBrush="#333333" BorderThickness="0,0,0,1" Padding="12,8">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock Text="⚖️" FontSize="15" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding LeftTitle}" FontWeight="SemiBold" Foreground="#F87171" FontSize="12" VerticalAlignment="Center" IsVisible="{Binding !IsMergeConflictMode}" />
+                    <TextBlock Text="↔" Foreground="#94A3B8" FontSize="12" VerticalAlignment="Center" IsVisible="{Binding !IsMergeConflictMode}" />
+                    <TextBlock Text="{Binding RightTitle}" FontWeight="SemiBold" Foreground="#4ADE80" FontSize="12" VerticalAlignment="Center" IsVisible="{Binding !IsMergeConflictMode}" />
+                    <TextBlock Text="{Binding MergeStatusText}" FontWeight="SemiBold" Foreground="#FBBF24" FontSize="12" VerticalAlignment="Center" IsVisible="{Binding IsMergeConflictMode}" />
+                    <Border Background="#1E293B" CornerRadius="4" Padding="8,2" IsVisible="{Binding !IsMergeConflictMode}">
+                        <TextBlock Text="{Binding DiffSummary}" FontSize="11" Foreground="#94A3B8" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Content="💾 Apply &amp; Save Resolution"
+                            Command="{Binding ApplyAndSaveMergeCommand}"
+                            IsVisible="{Binding IsMergeConflictMode}"
+                            Background="#065F46" Foreground="#FFFFFF" BorderBrush="#10B981" BorderThickness="1"
+                            Padding="10,4" CornerRadius="4" FontSize="11" FontWeight="SemiBold" />
+                    <Button Content="⇄ Swap"
+                            Command="{Binding SwapSidesCommand}"
+                            IsVisible="{Binding !IsMergeConflictMode}"
+                            Background="#2D2D30" Foreground="#E2E8F0" Padding="8,4" CornerRadius="4" FontSize="11" />
+                    <Button Content="🔄 Refresh"
+                            Command="{Binding RecomputeDiffCommand}"
+                            IsVisible="{Binding !IsMergeConflictMode}"
+                            Background="#2D2D30" Foreground="#E2E8F0" Padding="8,4" CornerRadius="4" FontSize="11" />
+                    <Button Content="Toggle Side-by-Side / Unified"
+                            Command="{Binding ToggleViewModeCommand}"
+                            IsVisible="{Binding !IsMergeConflictMode}"
+                            Background="#2D2D30" Foreground="#E2E8F0" Padding="8,4" CornerRadius="4" FontSize="11" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Body -->
+        <Grid Grid.Row="1">
+            <!-- 3-Way Merge Conflict Resolver View -->
+            <ScrollViewer IsVisible="{Binding IsMergeConflictMode}" Padding="14">
+                <StackPanel Spacing="14">
+                    <ItemsControl ItemsSource="{Binding Conflicts}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ConflictBlockViewModel">
+                                <Border Background="#252526" BorderBrush="#F59E0B" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="{Binding HeaderSummary}" FontWeight="Bold" FontSize="12" Foreground="#FBBF24" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                <Button Content="Accept Current (Ours)" Command="{Binding AcceptCurrentCommand}" Background="#1E3A8A" Foreground="#E0F2FE" FontSize="11" Padding="8,4" CornerRadius="4" />
+                                                <Button Content="Accept Incoming (Theirs)" Command="{Binding AcceptIncomingCommand}" Background="#065F46" Foreground="#D1FAE5" FontSize="11" Padding="8,4" CornerRadius="4" />
+                                                <Button Content="Accept Both" Command="{Binding AcceptBothCommand}" Background="#4C1D95" Foreground="#EDE9FE" FontSize="11" Padding="8,4" CornerRadius="4" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <Grid ColumnDefinitions="*,12,*">
+                                            <!-- Current / Ours -->
+                                            <Border Grid.Column="0" Background="#172554" BorderBrush="#3B82F6" BorderThickness="1" CornerRadius="4" Padding="8">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock Text="{Binding CurrentLabel}" FontSize="11" FontWeight="SemiBold" Foreground="#93C5FD" />
+                                                    <TextBox Text="{Binding CurrentContent, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                                                             FontFamily="Cascadia Code, Consolas, monospace" FontSize="12"
+                                                             Background="Transparent" BorderThickness="0" Foreground="#E2E8F0" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <!-- Incoming / Theirs -->
+                                            <Border Grid.Column="2" Background="#064E3B" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="8">
+                                                <StackPanel Spacing="4">
+                                                    <TextBlock Text="{Binding IncomingLabel}" FontSize="11" FontWeight="SemiBold" Foreground="#6EE7B7" />
+                                                    <TextBox Text="{Binding IncomingContent, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                                                             FontFamily="Cascadia Code, Consolas, monospace" FontSize="12"
+                                                             Background="Transparent" BorderThickness="0" Foreground="#E2E8F0" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+
+                                        <!-- Optional Common Ancestor (Diff3 Base) -->
+                                        <Border IsVisible="{Binding HasBase}" Background="#27272A" BorderBrush="#52525B" BorderThickness="1" CornerRadius="4" Padding="8">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="Base (Common Ancestor)" FontSize="11" FontWeight="SemiBold" Foreground="#A1A1AA" />
+                                                <TextBox Text="{Binding BaseContent, Mode=OneWay}" IsReadOnly="True" AcceptsReturn="True"
+                                                         FontFamily="Cascadia Code, Consolas, monospace" FontSize="12"
+                                                         Background="Transparent" BorderThickness="0" Foreground="#D4D4D8" />
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Full Result Buffer Editor -->
+                    <Border Background="#18181B" BorderBrush="#3F3F46" BorderThickness="1" CornerRadius="6" Padding="10">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="Resolved Document Preview (Editable)" FontSize="12" FontWeight="SemiBold" Foreground="#A1A1AA" />
+                            <TextBox Text="{Binding MergeSourceText, Mode=TwoWay}"
+                                     AcceptsReturn="True"
+                                     MinHeight="240"
+                                     FontFamily="Cascadia Code, Consolas, monospace"
+                                     FontSize="12"
+                                     Background="#111113"
+                                     Foreground="#E4E4E7" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Side-by-Side Diff View -->
+            <Grid IsVisible="{Binding !IsMergeConflictMode}">
+                <ScrollViewer IsVisible="{Binding IsSideBySide}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding DiffRows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="text:SideBySideDiffRow">
+                                <Grid ColumnDefinitions="*,1,*">
+                                    <!-- Left Side -->
+                                    <Border Grid.Column="0" Background="{Binding LeftBackground}" Padding="4,1">
+                                        <Grid ColumnDefinitions="42,16,*">
+                                            <TextBlock Grid.Column="0" Text="{Binding LeftLineNumber}" Foreground="#64748B" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                                            <TextBlock Grid.Column="1" Text="{Binding LeftMarker}" Foreground="#F87171" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12" FontWeight="Bold" />
+                                            <TextBlock Grid.Column="2" Text="{Binding LeftText}" Foreground="#E2E8F0" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12.5" TextWrapping="NoWrap" />
+                                        </Grid>
+                                    </Border>
+
+                                    <Rectangle Grid.Column="1" Fill="#333333" Width="1" />
+
+                                    <!-- Right Side -->
+                                    <Border Grid.Column="2" Background="{Binding RightBackground}" Padding="4,1">
+                                        <Grid ColumnDefinitions="42,16,*">
+                                            <TextBlock Grid.Column="0" Text="{Binding RightLineNumber}" Foreground="#64748B" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12" HorizontalAlignment="Right" Margin="0,0,8,0" />
+                                            <TextBlock Grid.Column="1" Text="{Binding RightMarker}" Foreground="#4ADE80" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12" FontWeight="Bold" />
+                                            <TextBlock Grid.Column="2" Text="{Binding RightText}" Foreground="#E2E8F0" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12.5" TextWrapping="NoWrap" />
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <!-- Unified Diff View -->
+                <TextBox Text="{Binding UnifiedDiffText, Mode=OneWay}"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         IsVisible="{Binding !IsSideBySide}"
+                         FontFamily="Cascadia Code, Consolas, monospace"
+                         FontSize="12.5"
+                         Background="#1E1E1E"
+                         Foreground="#D4D4D4"
+                         BorderThickness="0"
+                         Padding="12" />
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>

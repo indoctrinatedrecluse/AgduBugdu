@@ -40,6 +40,8 @@ public class MainDockFactory : Factory
     private HexViewerToolViewModel? _hexViewerTool;
     private SqliteExplorerToolViewModel? _sqliteExplorerTool;
     private ColorPickerToolViewModel? _colorPickerTool;
+    private ProblemsToolViewModel? _problemsTool;
+    private AiChatToolViewModel? _aiChatTool;
     private bool _isBottomPaneMinimized;
 
     public IDocumentDock? DocumentDock => _documentDock;
@@ -66,6 +68,8 @@ public class MainDockFactory : Factory
     public HexViewerToolViewModel? HexViewerTool => _hexViewerTool;
     public SqliteExplorerToolViewModel? SqliteExplorerTool => _sqliteExplorerTool;
     public ColorPickerToolViewModel? ColorPickerTool => _colorPickerTool;
+    public ProblemsToolViewModel? ProblemsTool => _problemsTool;
+    public AiChatToolViewModel? AiChatTool => _aiChatTool;
     public bool IsBottomPaneMinimized => _isBottomPaneMinimized;
     public IDockable? CurrentActiveDockable { get; private set; }
     public IDockable? ActiveDockable => CurrentActiveDockable ?? _secondaryDocumentDock?.ActiveDockable ?? _documentDock?.ActiveDockable;
@@ -96,6 +100,8 @@ public class MainDockFactory : Factory
         _hexViewerTool ??= new HexViewerToolViewModel();
         _sqliteExplorerTool ??= new SqliteExplorerToolViewModel();
         _colorPickerTool ??= new ColorPickerToolViewModel();
+        _problemsTool ??= new ProblemsToolViewModel();
+        _aiChatTool ??= new AiChatToolViewModel();
 
         var welcomeDoc = new AvaloniaEdit.Document.TextDocument("Welcome to AgduBugdu Editor!\n\nPress Ctrl+P or Ctrl+Shift+P to open the Command Palette.\nUse File -> Open Folder... (Ctrl+K, Ctrl+O) to load a workspace.\nDouble-click any file in the Explorer to open it in a tab.\nDock panels (Explorer, Terminal, Output, TODO Tasks, Run & Debug, Outline) are draggable and re-arrangeable.\n");
         welcomeDoc.UndoStack.MarkAsOriginalFile();
@@ -105,7 +111,8 @@ public class MainDockFactory : Factory
             FileName = "Welcome.txt",
             Title = "Welcome.txt",
             TextDocument = welcomeDoc,
-            IsModified = false
+            IsModified = false,
+            IsDefaultWelcomeBuffer = true
         };
 
         var leftDock = new ToolDock
@@ -113,7 +120,7 @@ public class MainDockFactory : Factory
             Id = "LeftPane",
             Title = "Explorer",
             Proportion = 0.22,
-            VisibleDockables = CreateList<IDockable>(_explorerTool, _searchTool, _gitTool, _outlineTool, _sqliteExplorerTool, _colorPickerTool),
+            VisibleDockables = CreateList<IDockable>(_explorerTool, _searchTool, _gitTool, _outlineTool, _aiChatTool, _sqliteExplorerTool, _colorPickerTool),
             ActiveDockable = _explorerTool
         };
         _leftDock = leftDock;
@@ -123,7 +130,7 @@ public class MainDockFactory : Factory
             Id = "BottomPane",
             Title = "Panel",
             Proportion = 0.28,
-            VisibleDockables = CreateList<IDockable>(_terminalTool, _outputTool, _todoTool, _debuggerTool, _networkSuiteTool, _dockerTool, _regexTool, _sqlStudioTool, _diagnosticsTool, _mockServerTool, _restClientTool, _hexViewerTool),
+            VisibleDockables = CreateList<IDockable>(_terminalTool, _problemsTool, _outputTool, _todoTool, _debuggerTool, _networkSuiteTool, _dockerTool, _regexTool, _sqlStudioTool, _diagnosticsTool, _mockServerTool, _restClientTool, _hexViewerTool),
             ActiveDockable = _terminalTool
         };
         _bottomDock = bottomDock;
@@ -194,6 +201,8 @@ public class MainDockFactory : Factory
         _outlineTool ??= new OutlineToolViewModel();
         _sqliteExplorerTool ??= new SqliteExplorerToolViewModel();
         _colorPickerTool ??= new ColorPickerToolViewModel();
+        _problemsTool ??= new ProblemsToolViewModel();
+        _aiChatTool ??= new AiChatToolViewModel();
 
         _leftDock.VisibleDockables ??= CreateList<IDockable>();
         if (!_leftDock.VisibleDockables.Contains(_explorerTool))
@@ -204,6 +213,8 @@ public class MainDockFactory : Factory
             _leftDock.VisibleDockables.Add(_gitTool);
         if (!_leftDock.VisibleDockables.Contains(_outlineTool))
             _leftDock.VisibleDockables.Add(_outlineTool);
+        if (!_leftDock.VisibleDockables.Contains(_aiChatTool))
+            _leftDock.VisibleDockables.Add(_aiChatTool);
         if (!_leftDock.VisibleDockables.Contains(_sqliteExplorerTool))
             _leftDock.VisibleDockables.Add(_sqliteExplorerTool);
         if (!_leftDock.VisibleDockables.Contains(_colorPickerTool))
@@ -378,7 +389,8 @@ public class MainDockFactory : Factory
             _mockServerTool ??= new MockServerToolViewModel();
             _restClientTool ??= new RestClientToolViewModel();
             _hexViewerTool ??= new HexViewerToolViewModel();
-            _bottomDock.VisibleDockables = CreateList<IDockable>(_terminalTool, _outputTool, _todoTool, _debuggerTool, _networkSuiteTool, _dockerTool, _regexTool, _sqlStudioTool, _diagnosticsTool, _mockServerTool, _restClientTool, _hexViewerTool);
+            _problemsTool ??= new ProblemsToolViewModel();
+            _bottomDock.VisibleDockables = CreateList<IDockable>(_terminalTool, _problemsTool, _outputTool, _todoTool, _debuggerTool, _networkSuiteTool, _dockerTool, _regexTool, _sqlStudioTool, _diagnosticsTool, _mockServerTool, _restClientTool, _hexViewerTool);
         }
         else if (activeTool != null && !_bottomDock.VisibleDockables.Contains(activeTool))
         {

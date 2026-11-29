@@ -1,0 +1,86 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:AgduBugdu.App.ViewModels.Tools"
+             xmlns:ai="using:AgduBugdu.Core.Ai"
+             x:Class="AgduBugdu.App.Views.Tools.AiChatToolView"
+             x:DataType="vm:AiChatToolViewModel">
+
+    <Grid RowDefinitions="Auto,*,Auto" Background="#18181B">
+        <!-- Header -->
+        <Border Grid.Row="0" Background="#252526" BorderBrush="#333333" BorderThickness="0,0,0,1" Padding="10,8">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Spacing="2">
+                    <TextBlock Text="🤖 AI Coding Assistant" FontSize="12" FontWeight="Bold" Foreground="#E2E8F0" />
+                    <TextBlock Text="{Binding ProviderSummary}" FontSize="10.5" Foreground="#A78BFA" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button Content="⚙️" ToolTip.Tip="Configure AI Provider" Command="{Binding OpenSettingsCommand}" Background="#2D2D30" Foreground="#E2E8F0" Padding="6,3" CornerRadius="4" FontSize="11" />
+                    <Button Content="🗑️" ToolTip.Tip="Clear Conversation" Command="{Binding ClearHistoryCommand}" Background="#2D2D30" Foreground="#E2E8F0" Padding="6,3" CornerRadius="4" FontSize="11" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Chat History -->
+        <ScrollViewer Grid.Row="1" Padding="10">
+            <ItemsControl ItemsSource="{Binding Messages}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="ai:AiChatMessage">
+                        <Border Background="{Binding BubbleBackground}" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="{Binding RoleLabel}" FontSize="10.5" FontWeight="Bold" Foreground="#C4B5FD" />
+                                    <Button Grid.Column="1"
+                                            Content="📋 Insert Code"
+                                            IsVisible="{Binding IsAssistant}"
+                                            Command="{Binding $parent[ItemsControl].((vm:AiChatToolViewModel)DataContext).InsertCodeReplyCommand}"
+                                            CommandParameter="{Binding}"
+                                            Background="#3F3F46" Foreground="#F4F4F5"
+                                            Padding="6,1" CornerRadius="3" FontSize="10" />
+                                </Grid>
+                                <SelectableTextBlock Text="{Binding Content}"
+                                                     FontSize="12"
+                                                     Foreground="#F4F4F5"
+                                                     TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- Prompt Input & Context Options -->
+        <Border Grid.Row="2" Background="#1F1F24" BorderBrush="#333333" BorderThickness="0,1,0,0" Padding="10">
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <CheckBox IsChecked="{Binding IncludeActiveFile, Mode=TwoWay}" Content="Active File" FontSize="11" Foreground="#CBD5E1" />
+                    <CheckBox IsChecked="{Binding IncludeWorkspaceContext, Mode=TwoWay}" Content="Workspace Context" FontSize="11" Foreground="#CBD5E1" />
+                </StackPanel>
+
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Grid.Column="0"
+                             x:Name="PromptBox"
+                             Text="{Binding PromptInput, Mode=TwoWay}"
+                             Watermark="Ask AI about your code..."
+                             AcceptsReturn="True"
+                             MaxHeight="90"
+                             FontSize="12"
+                             Background="#141417"
+                             Foreground="#F4F4F5"
+                             BorderBrush="#3F3F46" />
+                    <StackPanel Grid.Column="1" Margin="6,0,0,0" Spacing="4" VerticalAlignment="Bottom">
+                        <Button Content="Send"
+                                Command="{Binding SendMessageCommand}"
+                                IsVisible="{Binding !IsSending}"
+                                Background="#7C3AED" Foreground="#FFFFFF"
+                                Padding="12,6" CornerRadius="4" FontSize="11.5" FontWeight="SemiBold" />
+                        <Button Content="Stop"
+                                Command="{Binding StopGenerationCommand}"
+                                IsVisible="{Binding IsSending}"
+                                Background="#DC2626" Foreground="#FFFFFF"
+                                Padding="12,6" CornerRadius="4" FontSize="11.5" FontWeight="SemiBold" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

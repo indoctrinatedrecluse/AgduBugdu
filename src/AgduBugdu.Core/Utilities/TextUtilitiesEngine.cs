@@ -161,4 +161,54 @@ public static class TextUtilitiesEngine
         using var doc = JsonDocument.Parse(json);
         return JsonSerializer.Serialize(doc.RootElement, new JsonSerializerOptions { WriteIndented = false });
     }
+
+    public static string HtmlEncode(string text)
+    {
+        return string.IsNullOrEmpty(text) ? string.Empty : System.Net.WebUtility.HtmlEncode(text);
+    }
+
+    public static string HtmlDecode(string text)
+    {
+        return string.IsNullOrEmpty(text) ? string.Empty : System.Net.WebUtility.HtmlDecode(text);
+    }
+
+    public static string HexEncode(string plainText)
+    {
+        if (string.IsNullOrEmpty(plainText)) return string.Empty;
+        byte[] bytes = Encoding.UTF8.GetBytes(plainText);
+        return Convert.ToHexString(bytes).ToLowerInvariant();
+    }
+
+    public static string HexDecode(string hexText)
+    {
+        if (string.IsNullOrWhiteSpace(hexText)) return string.Empty;
+        string cleaned = hexText.Replace(" ", string.Empty).Replace("-", string.Empty).Replace("0x", string.Empty, StringComparison.OrdinalIgnoreCase).Trim();
+        byte[] bytes = Convert.FromHexString(cleaned);
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    public static string FormatXml(string xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return string.Empty;
+        var doc = System.Xml.Linq.XDocument.Parse(xml, System.Xml.Linq.LoadOptions.PreserveWhitespace);
+        var settings = new System.Xml.XmlWriterSettings
+        {
+            Indent = true,
+            IndentChars = "  ",
+            OmitXmlDeclaration = doc.Declaration == null
+        };
+        using var sw = new StringWriter();
+        using (var writer = System.Xml.XmlWriter.Create(sw, settings))
+        {
+            doc.Save(writer);
+        }
+        return sw.ToString();
+    }
+
+    public static string MinifyXml(string xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return string.Empty;
+        var doc = System.Xml.Linq.XDocument.Parse(xml, System.Xml.Linq.LoadOptions.None);
+        return doc.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
+    }
 }

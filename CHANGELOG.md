@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## 🚀 [1.7.0] - 2026-11-29
+
+### ⚡ Resilience, Text Power Tools & REPL
+- **🛡️ Hot Exit & Persistent Scratchpads**: Closing AgduBugdu with unsaved edits or untitled scratchpad tabs now persists atomic `.swap` buffers (`%LOCALAPPDATA%/AgduBugdu/swap/`) via `SessionService` and automatically restores all buffers, dirty states, and caret coordinates on startup without modal interruption.
+- **🧰 Text Power Tools Suite**: Added line sorting (Ascending, Descending, Numeric, Case-Insensitive), deduplication, empty-line removal, trailing whitespace trimming, identifier case conversions (`camelCase`, `PascalCase`, `snake_case`, `kebab-case`, `CONSTANT_CASE`, `Title Case`), Base64/URL/HTML/Hex encoders & decoders, interactive JWT token inspection, and JSON/XML formatting & minification (`Edit -> Text Power Tools`, context menu, and Command Palette).
+- **🔴 Keystroke Macro Recorder**: Added `MacroRecorder` (`Ctrl+Shift+R` to start/stop, `Ctrl+Shift+Q` to replay) with coalesced text insertions, structural key navigation, and a live `● REC MACRO` status bar badge.
+- **🚀 Terminal REPL Dispatch (`Ctrl+Alt+Enter`)**: Added *Send Selection / Line to Terminal* to execute active selections or lines directly inside the integrated terminal session and auto-advance to the next line.
+
+### ⚖️ Universal Diff, 3-Way Merge & Vim Modal Editing
+- **🔍 Universal Side-by-Side & Unified Diff Viewer**: Implemented Myers/LCS diffing in `TextDiffEngine` with `DiffDocumentViewModel` / `DiffDocumentView`. Compare any two files from Explorer (*Select for Compare* / *Compare with Selected*), *Compare Active File with Clipboard*, or *Compare Active File with Saved on Disk*.
+- **🧩 3-Way Merge Conflict Resolver**: Automatically detects Git merge conflict markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>`), surfaces an interactive conflict banner, and provides one-click *Accept Current (Ours)*, *Accept Incoming (Theirs)*, *Accept Both*, and live editable result preview.
+- **🥋 First-Class Vim Modal Editing (`Ctrl+Alt+V`)**: Built `VimModeEngine` supporting `Normal`, `Insert`, `Visual`, `V-Line`, `Command (:)`, and `Search (/)` modes, numeric counts, motions (`h/j/k/l/w/W/b/B/e/0/^/$/gg/G/f/F/t/T/%/{/}`), operators (`d/c/y/>/<`), text objects (`iw/aw/i"/a"/i'/a'/i(/a(/i{/a{/i[/a[/ip`), `.` dot-repeat, Ex commands (`:w`, `:q`, `:wq`, `:x`, `:%s/.../.../g`), block cursor rendering, and persistent Settings toggle.
+
+### 🧠 LSP Intelligence, Native AI Engine & Build Tasks
+- **🔌 Language Server Protocol (LSP) Client**: Implemented full `Content-Length` JSON-RPC 2.0 stdio transport (`JsonRpcStreamTransport`, `LspClient`, `LspManager`) supporting `csharp-ls`, `pyright-langserver`, `rust-analyzer`, `gopls`, `typescript-language-server`, and `clangd`. Added live diagnostic squiggles (`DiagnosticSquiggleRenderer`), **Problems & Build Tasks** dock panel, Go to Definition (`F12`), Find References (`Shift+F12`), Workspace Symbol Rename (`F2`), Hover tooltips, and Code Completion (`Ctrl+Space`).
+- **🤖 Native Multi-Provider AI Assistant**: Added real HTTP REST integrations in `AiService` for **Ollama** (local), **OpenAI / Compatible**, **Anthropic Claude**, and **Google Gemini** (`Settings -> AI & LSP` with live model discovery). Added docked **AI Coding Assistant** (`Ctrl+Alt+I`) with active file & workspace search context, inline **AI Edit (`Ctrl+K`)** diff preview, and **Ghost-Text Autocomplete** (`Alt+\` or optional typing debounce, `Tab` to accept).
+- **🏗️ Smart Build & Workspace Task Runner (`Ctrl+Alt+B`)**: Auto-discovers `.NET`, `npm`, `Cargo`, `Go`, `pytest`, and `Makefile` project tasks in `WorkspaceTaskEngine` and parses MSBuild/GCC/Clang compiler diagnostics directly into the Problems panel.
+
+### 🔧 Bugfixes & Stability
+- **🪟 Split-Pane Save Fix**: Fixed `SaveFileAsync` and `SaveFileAsAsync` in `MainViewModel` to target `GetActiveEditorDocument()` across both split panes rather than only the primary dock.
+- **⌨️ Dynamic Keymap Persistence Fix**: Fixed `ApplyDynamicKeyBindings` in `MainWindow.axaml.cs` so `Ctrl+Shift+P` and all docked tool/folding shortcuts remain active after startup synchronization, and resolved `DeleteLine` (`Ctrl+Shift+L`) vs `Docker` (`Ctrl+Shift+K`) collision.
+- **🛡️ Editor Overlay Input Guards**: Prevented Vim modal interception while inline AI edit, rename, find/replace, or completion overlays are active.
+
+---
+
 ## 🚀 [1.6.0] - 2026-11-19
 
 ### 🛡️ Security Hardening

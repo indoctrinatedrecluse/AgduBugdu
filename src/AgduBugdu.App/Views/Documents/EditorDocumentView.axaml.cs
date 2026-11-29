@@ -22,6 +22,154 @@ using AvaloniaEdit.Document;
 
 namespace AgduBugdu.App.Views.Documents;
 
+public class DiagnosticSquiggleRenderer : IBackgroundRenderer
+{
+    private readonly Func<EditorDocumentViewModel?> _getDoc;
+    private readonly TextEditor _editor;
+    private static readonly Pen ErrorPen = new(new SolidColorBrush(Color.FromRgb(239, 68, 68)), 1.4);
+    private static readonly Pen WarningPen = new(new SolidColorBrush(Color.FromRgb(234, 179, 8)), 1.4);
+    private static readonly Pen InfoPen = new(new SolidColorBrush(Color.FromRgb(56, 189, 248)), 1.2);
+
+    public KnownLayer Layer => KnownLayer.Selection;
+
+    public DiagnosticSquiggleRenderer(Func<EditorDocumentViewModel?> getDoc, TextEditor editor)
+    {
+        _getDoc = getDoc;
+        _editor = editor;
+    }
+
+    public void Draw(TextView textView, DrawingContext drawingContext)
+    {
+        var doc = _getDoc();
+        if (doc == null || doc.FileDiagnostics.Count == 0 || _editor.Document == null)
+            return;
+
+        foreach (var diag in doc.FileDiagnostics)
+        {
+            try
+            {
+                int startLine = Math.Clamp(diag.Range.Start.Line + 1, 1, _editor.Document.LineCount);
+                var docLine = _editor.Document.GetLineByNumber(startLine);
+                int startOff = Math.Clamp(docLine.Offset + diag.Range.Start.Character, docLine.Offset, docLine.EndOffset);
+                int endOff = startOff + 1;
+
+                if (diag.Range.End.Line == diag.Range.Start.Line && diag.Range.End.Character > diag.Range.Start.Character)
+                {
+                    endOff = Math.Clamp(docLine.Offset + diag.Range.End.Character, startOff + 1, docLine.EndOffset);
+                }
+
+                var seg = new TextSegment { StartOffset = startOff, Length = Math.Max(1, endOff - startOff) };
+                var pen = diag.Severity switch
+                {
+                    AgduBugdu.Core.Lsp.LspDiagnosticSeverity.Error => ErrorPen,
+                    AgduBugdu.Core.Lsp.LspDiagnosticSeverity.Warning => WarningPen,
+                    _ => InfoPen
+                };
+
+                foreach (var rc in BackgroundGeometryBuilder.GetRectsForSegment(textView, seg))
+                {
+                    double y = rc.Bottom - 1.5;
+                    double w = Math.Max(8.0, rc.Width);
+                    for (double x = rc.X; x < rc.X + w; x += 4.0)
+                    {
+                        double xNext = Math.Min(x + 2.0, rc.X + w);
+                        double xNext2 = Math.Min(x + 4.0, rc.X + w);
+                        drawingContext.DrawLine(pen, new Point(x, y), new Point(xNext, y + 2.0));
+                        if (xNext2 > xNext)
+                            drawingContext.DrawLine(pen, new Point(xNext, y + 2.0), new Point(xNext2, y));
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+}
+
+public class GhostTextRenderer : IBackgroundRenderer
+{
+    private readonly Func<EditorDocumentViewModel?> _getDoc;
+    private readonly TextEditor _editor;
+    private static readonly IBrush GhostBrush = new SolidColorBrush(Color.FromArgb(170, 148, 163, 184));
+    private static readonly Typeface GhostTypeface = new("Cascadia Code, Consolas, monospace", FontStyle.Italic, FontWeight.Normal);
+
+    public KnownLayer Layer => KnownLayer.Text;
+
+    public GhostTextRenderer(Func<EditorDocumentViewModel?> getDoc, TextEditor editor)
+    {
+        _getDoc = getDoc;
+        _editor = editor;
+    }
+
+    public void Draw(TextView textView, DrawingContext drawingContext)
+    {
+        var doc = _getDoc();
+        if (doc == null || string.IsNullOrEmpty(doc.GhostSuggestion) || _editor.Document == null)
+            return;
+
+        try
+        {
+            int offset = Math.Clamp(doc.GhostSuggestionOffset, 0, _editor.Document.TextLength);
+            var loc = _editor.Document.GetLocation(offset);
+            var visualPos = textView.GetVisualPosition(new TextViewPosition(loc), VisualYPosition.LineTop);
+
+            string firstLine = doc.GhostSuggestion.Replace("\r\n", "\n").Split('\n')[0];
+            var formatted = new FormattedText(
+                firstLine,
+                System.Globalization.CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                GhostTypeface,
+                _editor.FontSize,
+                GhostBrush);
+
+            drawingContext.DrawText(formatted, visualPos);
+        }
+        catch { }
+    }
+}
+
+public class VimBlockCursorRenderer : IBackgroundRenderer
+{
+    private readonly Func<EditorDocumentViewModel?> _getDoc;
+    private readonly TextEditor _editor;
+    private static readonly IBrush BlockBrush = new SolidColorBrush(Color.FromArgb(140, 139, 92, 246));
+    private static readonly Pen BlockPen = new(new SolidColorBrush(Color.FromArgb(220, 167, 139, 250)), 1.0);
+
+    public KnownLayer Layer => KnownLayer.Caret;
+
+    public VimBlockCursorRenderer(Func<EditorDocumentViewModel?> getDoc, TextEditor editor)
+    {
+        _getDoc = getDoc;
+        _editor = editor;
+    }
+
+    public void Draw(TextView textView, DrawingContext drawingContext)
+    {
+        var doc = _getDoc();
+        if (doc == null || !doc.IsVimModeEnabled || _editor.Document == null)
+            return;
+
+        if (doc.VimEngine.Mode == VimMode.Insert)
+            return;
+
+        int offset = Math.Clamp(_editor.CaretOffset, 0, _editor.Document.TextLength);
+        int len = offset < _editor.Document.TextLength ? 1 : 0;
+        if (len == 1 && (_editor.Document.GetCharAt(offset) == '\r' || _editor.Document.GetCharAt(offset) == '\n'))
+            len = 0;
+
+        try
+        {
+            var seg = new TextSegment { StartOffset = offset, Length = Math.Max(1, len) };
+            foreach (var rc in BackgroundGeometryBuilder.GetRectsForSegment(textView, seg))
+            {
+                double w = Math.Max(8.0, rc.Width);
+                drawingContext.DrawRectangle(BlockBrush, BlockPen, new Rect(rc.X, rc.Y, w, rc.Height));
+                break;
+            }
+        }
+        catch { }
+    }
+}
+
 public class MultiCaretRenderer : IBackgroundRenderer
 {
     private readonly MultiCaretManager _multiCaret;
@@ -344,6 +492,27 @@ public partial class EditorDocumentView : UserControl
         ReplaceBox.KeyDown += OnReplaceBoxKeyDown;
         GoToLineBox.KeyDown += OnGoToLineBoxKeyDown;
 
+        AiInlinePromptBox.KeyDown += (s, e) =>
+        {
+            if (DataContext is not EditorDocumentViewModel doc) return;
+            if (e.Key == Key.Enter) { doc.SubmitAiInlineEdit(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { doc.CancelAiInlineEdit(); e.Handled = true; }
+        };
+        RenameSymbolBox.KeyDown += (s, e) =>
+        {
+            if (DataContext is not EditorDocumentViewModel doc) return;
+            if (e.Key == Key.Enter) { doc.ConfirmRenameSymbol(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { doc.CancelRenameOverlay(); e.Handled = true; }
+        };
+        CloseCompletionBtn.Click += (s, e) => (DataContext as EditorDocumentViewModel)?.CloseLspCompletion();
+        CloseHoverBtn.Click += (s, e) => { if (DataContext is EditorDocumentViewModel d) d.IsHoverTooltipVisible = false; };
+        LspCompletionList.DoubleTapped += (s, e) => InsertSelectedLspCompletion();
+        LspCompletionList.KeyDown += (s, e) =>
+        {
+            if (e.Key == Key.Enter || e.Key == Key.Tab) { InsertSelectedLspCompletion(); e.Handled = true; }
+            else if (e.Key == Key.Escape) { (DataContext as EditorDocumentViewModel)?.CloseLspCompletion(); Editor.Focus(); e.Handled = true; }
+        };
+
         ThemeManager.ThemeChanged += OnThemeChanged;
         ApplyTheme(ThemeManager.CurrentTheme);
     }
@@ -468,23 +637,14 @@ public partial class EditorDocumentView : UserControl
         }
     }
 
-    private IDebugService? GetDebugService()
+    private MainViewModel? GetMainViewModel()
     {
-        if (VisualRoot is MainWindow mw && mw.DataContext is MainViewModel mvm)
-        {
-            return mvm.DebugService;
-        }
-        return null;
+        return VisualRoot is MainWindow mw && mw.DataContext is MainViewModel mvm ? mvm : null;
     }
 
-    private ILanguageService? GetLanguageService()
-    {
-        if (VisualRoot is MainWindow mw && mw.DataContext is MainViewModel mvm)
-        {
-            return mvm.LanguageService;
-        }
-        return null;
-    }
+    private IDebugService? GetDebugService() => GetMainViewModel()?.DebugService;
+
+    private ILanguageService? GetLanguageService() => GetMainViewModel()?.LanguageService;
 
     public void ToggleBreakpoint()
     {
@@ -502,6 +662,117 @@ public partial class EditorDocumentView : UserControl
     private void OnEditorKeyDown(object? sender, KeyEventArgs e)
     {
         if (DataContext is not EditorDocumentViewModel doc) return;
+
+        // Vim Modal Key Handling
+        if (doc.IsVimModeEnabled && !doc.IsFindVisible && !doc.IsGoToLineVisible &&
+            !doc.IsAiInlineEditVisible && !doc.IsRenameOverlayVisible && !doc.IsLspCompletionVisible &&
+            Editor.Document != null)
+        {
+            bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+            bool alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+
+            if (!alt && !(ctrl && e.Key != Key.R && e.Key != Key.OemOpenBrackets))
+            {
+                var vimRes = doc.VimEngine.ProcessSpecialKey(e.Key.ToString(), ctrl, shift, Editor.Document.Text, Editor.CaretOffset);
+                if (vimRes.Handled)
+                {
+                    ApplyVimResult(doc, vimRes);
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
+        // Escape clears multi-carets or ghost text / LSP completion
+        if (e.Key == Key.Escape)
+        {
+            if (!string.IsNullOrEmpty(doc.GhostSuggestion))
+            {
+                doc.DismissGhostText();
+                Editor.TextArea.TextView.InvalidateVisual();
+                e.Handled = true;
+                return;
+            }
+            if (doc.IsLspCompletionVisible)
+            {
+                doc.CloseLspCompletion();
+                e.Handled = true;
+                return;
+            }
+            if (doc.IsHoverTooltipVisible)
+            {
+                doc.IsHoverTooltipVisible = false;
+                e.Handled = true;
+                return;
+            }
+            if (doc.IsAiInlineEditVisible)
+            {
+                doc.CancelAiInlineEdit();
+                e.Handled = true;
+                return;
+            }
+            if (doc.IsRenameOverlayVisible)
+            {
+                doc.CancelRenameOverlay();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // Tab accepts AI Ghost-Text completion if visible
+        if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && !string.IsNullOrEmpty(doc.GhostSuggestion) && Editor.Document != null)
+        {
+            int insertOff = Math.Clamp(Editor.CaretOffset, 0, Editor.Document.TextLength);
+            string suggestion = doc.GhostSuggestion;
+            doc.DismissGhostText();
+            Editor.Document.Insert(insertOff, suggestion);
+            Editor.CaretOffset = insertOff + suggestion.Length;
+            Editor.TextArea.TextView.InvalidateVisual();
+            e.Handled = true;
+            return;
+        }
+
+        // LSP Navigation & Intelligence shortcuts
+        if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.None)
+        {
+            doc.RequestLspGoToDefinition();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F12 && e.KeyModifiers == KeyModifiers.Shift)
+        {
+            doc.RequestLspFindReferences();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None)
+        {
+            doc.OpenRenameOverlay();
+            RenameSymbolBox.Focus();
+            RenameSymbolBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Space && e.KeyModifiers == KeyModifiers.Control)
+        {
+            doc.RequestLspCompletion();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.K && e.KeyModifiers == KeyModifiers.Control)
+        {
+            doc.OpenAiInlineEdit();
+            AiInlinePromptBox.Focus();
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.OemBackslash && e.KeyModifiers == KeyModifiers.Alt)
+        {
+            doc.RequestAiGhostCompletion();
+            e.Handled = true;
+            return;
+        }
 
         // Escape clears multi-carets
         if (e.Key == Key.Escape && _multiCaretManager.HasSecondaryCarets)
@@ -735,6 +1006,30 @@ public partial class EditorDocumentView : UserControl
                 return;
             }
         }
+
+        // Record structural navigation / editing keys when Macro Recording is active
+        var mvm = GetMainViewModel();
+        if (mvm?.MacroRecorder.IsRecording == true && e.KeyModifiers == KeyModifiers.None)
+        {
+            MacroActionType? recordedAction = e.Key switch
+            {
+                Key.Back => MacroActionType.Backspace,
+                Key.Delete => MacroActionType.Delete,
+                Key.Enter => MacroActionType.Enter,
+                Key.Tab => MacroActionType.Tab,
+                Key.Left => MacroActionType.MoveLeft,
+                Key.Right => MacroActionType.MoveRight,
+                Key.Up => MacroActionType.MoveUp,
+                Key.Down => MacroActionType.MoveDown,
+                Key.Home => MacroActionType.MoveLineStart,
+                Key.End => MacroActionType.MoveLineEnd,
+                _ => null
+            };
+            if (recordedAction.HasValue)
+            {
+                mvm.MacroRecorder.RecordAction(recordedAction.Value);
+            }
+        }
     }
 
     private void OnPointerWheelChanged(object? sender, PointerWheelEventArgs e)
@@ -804,6 +1099,9 @@ public partial class EditorDocumentView : UserControl
             doc.UnfoldCurrentBlockRequested += (s, ev) => UnfoldCurrentBlock();
             doc.FoldAllRequested += (s, ev) => FoldAll();
             doc.UnfoldAllRequested += (s, ev) => UnfoldAll();
+            doc.MacroPlaybackRequested += (s, steps) => ExecuteMacroSteps(steps, doc);
+            doc.FocusAiInlineBoxRequested += (s, ev) => { AiInlinePromptBox.Focus(); };
+            doc.FocusRenameBoxRequested += (s, ev) => { RenameSymbolBox.Focus(); RenameSymbolBox.SelectAll(); };
 
             // Hook scroll requests
             doc.ScrollToLineRequested += (s, line) =>
@@ -830,6 +1128,9 @@ public partial class EditorDocumentView : UserControl
                 _codeLensRenderer = new CodeLensRenderer(() => DataContext as EditorDocumentViewModel, Editor);
                 Editor.TextArea.TextView.BackgroundRenderers.Add(_codeLensRenderer);
                 Editor.TextArea.TextView.BackgroundRenderers.Add(new IndentAndBracketRenderer(() => DataContext as EditorDocumentViewModel, Editor));
+                Editor.TextArea.TextView.BackgroundRenderers.Add(new DiagnosticSquiggleRenderer(() => DataContext as EditorDocumentViewModel, Editor));
+                Editor.TextArea.TextView.BackgroundRenderers.Add(new GhostTextRenderer(() => DataContext as EditorDocumentViewModel, Editor));
+                Editor.TextArea.TextView.BackgroundRenderers.Add(new VimBlockCursorRenderer(() => DataContext as EditorDocumentViewModel, Editor));
                 _rendererAttached = true;
             }
 
@@ -865,6 +1166,15 @@ public partial class EditorDocumentView : UserControl
                 {
                     SetupTextMateGrammar(doc);
                 }
+                else if (e.PropertyName == nameof(EditorDocumentViewModel.IsVimModeEnabled) ||
+                         e.PropertyName == nameof(EditorDocumentViewModel.GhostSuggestion))
+                {
+                    Editor.TextArea?.TextView?.InvalidateVisual();
+                }
+            };
+            doc.FileDiagnostics.CollectionChanged += (s, ev) =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => Editor.TextArea?.TextView?.InvalidateVisual());
             };
         }
     }
@@ -917,6 +1227,29 @@ public partial class EditorDocumentView : UserControl
     {
         if (string.IsNullOrEmpty(e.Text))
             return;
+
+        // Vim Modal Text Interception
+        if (DataContext is EditorDocumentViewModel vimDoc && vimDoc.IsVimModeEnabled && Editor.Document != null)
+        {
+            if (vimDoc.VimEngine.Mode == VimMode.Insert)
+            {
+                vimDoc.VimEngine.RecordInsertChar(e.Text);
+            }
+            else if (e.Text.Length == 1)
+            {
+                var res = vimDoc.VimEngine.ProcessChar(e.Text[0], Editor.Document.Text, Editor.CaretOffset);
+                ApplyVimResult(vimDoc, res);
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // Record text input into MacroRecorder (filter control chars handled by KeyDown)
+        var macroRec = GetMainViewModel()?.MacroRecorder;
+        if (macroRec?.IsRecording == true && !char.IsControl(e.Text[0]))
+        {
+            macroRec.RecordText(e.Text);
+        }
 
         // Replicate insertion across all multi-carets simultaneously
         if (_multiCaretManager.HasSecondaryCarets && Editor.Document != null)
@@ -1070,6 +1403,10 @@ public partial class EditorDocumentView : UserControl
     {
         if (DataContext is EditorDocumentViewModel doc)
         {
+            if (!string.IsNullOrEmpty(doc.GhostSuggestion))
+            {
+                doc.DismissGhostText();
+            }
             doc.CheckModified();
             if (doc.IsFindVisible)
             {
@@ -1077,10 +1414,42 @@ public partial class EditorDocumentView : UserControl
             }
             UpdateCodeFoldings();
             UpdateMinimap();
+            doc.RefreshMergeConflictState();
             doc.RefreshBreadcrumbs();
             doc.RefreshCodeLenses();
             UpdateStickyScroll();
+
+            // Debounced automatic AI Ghost-Text autocomplete when enabled in Settings
+            var mvm = GetMainViewModel();
+            if (mvm?.SettingsService?.CurrentSettings.Ai.EnableGhostText == true &&
+                (!doc.IsVimModeEnabled || doc.VimEngine.Mode == VimMode.Insert))
+            {
+                ScheduleGhostTextDebounce(doc);
+            }
         }
+    }
+
+    private System.Threading.CancellationTokenSource? _ghostDebounceCts;
+
+    private void ScheduleGhostTextDebounce(EditorDocumentViewModel doc)
+    {
+        _ghostDebounceCts?.Cancel();
+        _ghostDebounceCts?.Dispose();
+        _ghostDebounceCts = new System.Threading.CancellationTokenSource();
+        var token = _ghostDebounceCts.Token;
+
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                await System.Threading.Tasks.Task.Delay(1100, token).ConfigureAwait(false);
+                if (!token.IsCancellationRequested)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => doc.RequestAiGhostCompletion());
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
     }
 
     private void UpdateStickyScroll()
@@ -1394,5 +1763,201 @@ public partial class EditorDocumentView : UserControl
             }
             Editor.TextArea.TextView.InvalidateVisual();
         }
+    }
+
+    private void ExecuteMacroSteps(IReadOnlyList<MacroStep> steps, EditorDocumentViewModel doc)
+    {
+        if (Editor.Document == null || steps == null || steps.Count == 0)
+            return;
+
+        Editor.Document.BeginUpdate();
+        try
+        {
+            foreach (var step in steps)
+            {
+                switch (step.Type)
+                {
+                    case MacroActionType.InsertText when !string.IsNullOrEmpty(step.Text):
+                        if (Editor.SelectionLength > 0)
+                        {
+                            int s = Editor.SelectionStart;
+                            Editor.Document.Replace(s, Editor.SelectionLength, step.Text);
+                            Editor.CaretOffset = s + step.Text.Length;
+                        }
+                        else
+                        {
+                            int off = Math.Clamp(Editor.CaretOffset, 0, Editor.Document.TextLength);
+                            Editor.Document.Insert(off, step.Text);
+                            Editor.CaretOffset = off + step.Text.Length;
+                        }
+                        break;
+                    case MacroActionType.Backspace:
+                        if (Editor.SelectionLength > 0)
+                        {
+                            int s = Editor.SelectionStart;
+                            Editor.Document.Remove(s, Editor.SelectionLength);
+                            Editor.CaretOffset = s;
+                        }
+                        else if (Editor.CaretOffset > 0)
+                        {
+                            int off = Editor.CaretOffset - 1;
+                            Editor.Document.Remove(off, 1);
+                            Editor.CaretOffset = off;
+                        }
+                        break;
+                    case MacroActionType.Delete:
+                        if (Editor.SelectionLength > 0)
+                        {
+                            int s = Editor.SelectionStart;
+                            Editor.Document.Remove(s, Editor.SelectionLength);
+                            Editor.CaretOffset = s;
+                        }
+                        else if (Editor.CaretOffset < Editor.Document.TextLength)
+                        {
+                            Editor.Document.Remove(Editor.CaretOffset, 1);
+                        }
+                        break;
+                    case MacroActionType.Enter:
+                        {
+                            string nl = doc.LineEnding == "LF" ? "\n" : "\r\n";
+                            int off = Math.Clamp(Editor.CaretOffset, 0, Editor.Document.TextLength);
+                            Editor.Document.Insert(off, nl);
+                            Editor.CaretOffset = off + nl.Length;
+                        }
+                        break;
+                    case MacroActionType.Tab:
+                        {
+                            string tab = doc.UseSpacesForTabs ? new string(' ', doc.TabSize) : "\t";
+                            int off = Math.Clamp(Editor.CaretOffset, 0, Editor.Document.TextLength);
+                            Editor.Document.Insert(off, tab);
+                            Editor.CaretOffset = off + tab.Length;
+                        }
+                        break;
+                    case MacroActionType.MoveLeft:
+                        Editor.CaretOffset = Math.Max(0, Editor.CaretOffset - 1);
+                        break;
+                    case MacroActionType.MoveRight:
+                        Editor.CaretOffset = Math.Min(Editor.Document.TextLength, Editor.CaretOffset + 1);
+                        break;
+                    case MacroActionType.MoveUp:
+                        if (Editor.TextArea.Caret.Line > 1)
+                        {
+                            Editor.TextArea.Caret.Line--;
+                        }
+                        break;
+                    case MacroActionType.MoveDown:
+                        if (Editor.TextArea.Caret.Line < Editor.Document.LineCount)
+                        {
+                            Editor.TextArea.Caret.Line++;
+                        }
+                        break;
+                    case MacroActionType.MoveLineStart:
+                        {
+                            var line = Editor.Document.GetLineByNumber(Editor.TextArea.Caret.Line);
+                            Editor.CaretOffset = line.Offset;
+                        }
+                        break;
+                    case MacroActionType.MoveLineEnd:
+                        {
+                            var line = Editor.Document.GetLineByNumber(Editor.TextArea.Caret.Line);
+                            Editor.CaretOffset = line.EndOffset;
+                        }
+                        break;
+                    case MacroActionType.DeleteLine:
+                        doc.DeleteLine();
+                        break;
+                    case MacroActionType.DuplicateLineDown:
+                        doc.DuplicateLineDown();
+                        break;
+                    case MacroActionType.JoinLines:
+                        doc.JoinLines();
+                        break;
+                    case MacroActionType.ToggleLineComment:
+                        doc.ToggleLineComment();
+                        break;
+                    case MacroActionType.TransformUppercase:
+                        doc.TransformUppercase();
+                        break;
+                    case MacroActionType.TransformLowercase:
+                        doc.TransformLowercase();
+                        break;
+                }
+            }
+        }
+        finally
+        {
+            Editor.Document.EndUpdate();
+        }
+        doc.CheckModified();
+    }
+
+    private void ApplyVimResult(EditorDocumentViewModel doc, VimKeyResult res)
+    {
+        if (Editor.Document == null) return;
+
+        if (res.RequestUndo)
+        {
+            doc.Undo();
+        }
+        else if (res.RequestRedo)
+        {
+            doc.Redo();
+        }
+        else if (res.NewText != null)
+        {
+            Editor.Document.Text = res.NewText;
+            doc.CheckModified();
+        }
+
+        int caret = Math.Clamp(res.NewCaretOffset, 0, Editor.Document.TextLength);
+        if (res.NewSelectionLength > 0 && res.NewSelectionStart + res.NewSelectionLength <= Editor.Document.TextLength)
+        {
+            Editor.Select(res.NewSelectionStart, res.NewSelectionLength);
+        }
+        else
+        {
+            Editor.SelectionLength = 0;
+        }
+        Editor.CaretOffset = caret;
+        Editor.ScrollTo(Editor.TextArea.Caret.Line, Editor.TextArea.Caret.Column);
+
+        doc.RefreshVimStatus();
+        Editor.TextArea.TextView.InvalidateVisual();
+
+        if (!string.IsNullOrEmpty(res.StatusMessage))
+        {
+            var mvm = GetMainViewModel();
+            if (mvm != null) mvm.StatusMessage = res.StatusMessage;
+        }
+
+        if (!string.IsNullOrEmpty(res.ExecuteExCommand))
+        {
+            doc.RequestVimExCommand(res.ExecuteExCommand);
+        }
+    }
+
+    private void InsertSelectedLspCompletion()
+    {
+        if (DataContext is not EditorDocumentViewModel doc || Editor.Document == null) return;
+        var item = doc.SelectedLspCompletion ?? doc.LspCompletions.FirstOrDefault();
+        if (item == null) return;
+
+        string insertText = !string.IsNullOrEmpty(item.InsertText) ? item.InsertText : item.Label;
+        var (wStart, wLen) = TextManipulations.FindWordBoundaries(Editor.Document.Text, Editor.CaretOffset);
+        if (wLen > 0)
+        {
+            Editor.Document.Replace(wStart, wLen, insertText);
+            Editor.CaretOffset = wStart + insertText.Length;
+        }
+        else
+        {
+            int off = Math.Clamp(Editor.CaretOffset, 0, Editor.Document.TextLength);
+            Editor.Document.Insert(off, insertText);
+            Editor.CaretOffset = off + insertText.Length;
+        }
+
+        doc.CloseLspCompletion();
+        doc.CheckModified();
+        Editor.Focus();
     }
 }

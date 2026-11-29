@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AgduBugdu.App.ViewModels.Documents"
+             xmlns:lsp="using:AgduBugdu.Core.Lsp"
              xmlns:ae="using:AvaloniaEdit"
              x:Class="AgduBugdu.App.Views.Documents.EditorDocumentView"
              x:DataType="vm:EditorDocumentViewModel">
@@ -89,6 +90,24 @@
                         <Separator />
                         <MenuItem Header="Uppercase" Command="{Binding TransformUppercaseCommand}" InputGesture="Ctrl+Shift+U" />
                         <MenuItem Header="Lowercase" Command="{Binding TransformLowercaseCommand}" InputGesture="Ctrl+U" />
+                        <MenuItem Header="Text Power Tools">
+                            <MenuItem Header="Sort Lines (Ascending)" Command="{Binding SortLinesAscendingCommand}" />
+                            <MenuItem Header="Sort Lines (Descending)" Command="{Binding SortLinesDescendingCommand}" />
+                            <MenuItem Header="Sort Lines (Numeric)" Command="{Binding SortLinesNumericCommand}" />
+                            <MenuItem Header="Remove Duplicate Lines" Command="{Binding DeduplicateLinesCommand}" />
+                            <MenuItem Header="Remove Empty Lines" Command="{Binding RemoveEmptyLinesCommand}" />
+                            <MenuItem Header="Trim Trailing Whitespace" Command="{Binding TrimTrailingWhitespaceCommand}" />
+                            <Separator />
+                            <MenuItem Header="camelCase" Command="{Binding TransformToCamelCaseCommand}" />
+                            <MenuItem Header="PascalCase" Command="{Binding TransformToPascalCaseCommand}" />
+                            <MenuItem Header="snake_case" Command="{Binding TransformToSnakeCaseCommand}" />
+                            <MenuItem Header="kebab-case" Command="{Binding TransformToKebabCaseCommand}" />
+                            <Separator />
+                            <MenuItem Header="Base64 Encode" Command="{Binding EncodeBase64Command}" />
+                            <MenuItem Header="Base64 Decode" Command="{Binding DecodeBase64Command}" />
+                            <MenuItem Header="Format JSON" Command="{Binding FormatJsonTextCommand}" />
+                            <MenuItem Header="Minify JSON" Command="{Binding MinifyJsonTextCommand}" />
+                        </MenuItem>
                         <Separator />
                         <MenuItem Header="Select All" Command="{Binding $parent[ae:TextEditor].SelectAll}" InputGesture="Ctrl+A" />
                         <Separator />
@@ -363,6 +382,177 @@
                     </Button>
                 </Grid>
             </StackPanel>
+        </Border>
+
+        <!-- Merge Conflict Banner Overlay -->
+        <Border IsVisible="{Binding HasMergeConflicts}"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Top"
+                Background="#422006"
+                BorderBrush="#F59E0B"
+                BorderThickness="0,0,0,1"
+                Padding="12,5">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="⚠️" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Text="Git merge conflicts detected in this file." FontSize="11.5" FontWeight="SemiBold" Foreground="#FDE68A" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Content="⚖️ Resolve Conflicts Visually"
+                        Command="{Binding RequestResolveMergeConflictsCommand}"
+                        Background="#D97706" Foreground="#FFFFFF"
+                        Padding="10,3" CornerRadius="4" FontSize="11" FontWeight="SemiBold" />
+            </Grid>
+        </Border>
+
+        <!-- Vim Modal Status & Command Bar Overlay -->
+        <Border IsVisible="{Binding IsVimModeEnabled}"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Bottom"
+                Background="#18181B"
+                BorderBrush="#8B5CF6"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <Grid ColumnDefinitions="Auto,*">
+                <Border Grid.Column="0" Background="#4C1D95" CornerRadius="3" Padding="6,1" Margin="0,0,10,0" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding VimModeBadge}" FontSize="10" FontWeight="Bold" Foreground="#EDE9FE" />
+                </Border>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding VimStatusText}"
+                           FontFamily="Cascadia Code, Consolas, monospace"
+                           FontSize="12"
+                           Foreground="#E4E4E7"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <!-- AI Inline Edit Overlay (Ctrl+K) -->
+        <Border IsVisible="{Binding IsAiInlineEditVisible}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,34,0,0"
+                Background="#1F1F24"
+                BorderBrush="#8B5CF6"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12"
+                BoxShadow="0 8 28 0 #90000000"
+                Width="520">
+            <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Grid.Column="0" Text="✨ AI Inline Edit (Ctrl+K)" FontSize="12" FontWeight="Bold" Foreground="#C4B5FD" />
+                    <Button Grid.Column="1" Content="✕" Command="{Binding CancelAiInlineEditCommand}" Background="Transparent" Foreground="#A1A1AA" Padding="4,0" FontSize="11" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Grid.Column="0"
+                             x:Name="AiInlinePromptBox"
+                             Text="{Binding AiInlinePrompt, Mode=TwoWay}"
+                             Watermark="Describe transformation (e.g. 'Add error handling and XML docs')..."
+                             FontSize="12.5"
+                             Background="#141417"
+                             Foreground="#F4F4F5"
+                             BorderBrush="#3F3F46" />
+                    <Button Grid.Column="1"
+                            Content="Generate"
+                            Command="{Binding SubmitAiInlineEditCommand}"
+                            IsEnabled="{Binding !IsAiInlineBusy}"
+                            Margin="6,0,0,0"
+                            Background="#7C3AED" Foreground="#FFFFFF"
+                            Padding="12,5" CornerRadius="4" FontSize="11.5" FontWeight="SemiBold" />
+                </Grid>
+                <TextBlock Text="{Binding AiInlineStatus}" FontSize="11" Foreground="#94A3B8" IsVisible="{Binding AiInlineStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Border IsVisible="{Binding HasAiInlineProposal}" Background="#0F172A" BorderBrush="#10B981" BorderThickness="1" CornerRadius="4" Padding="8">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="Proposed Replacement:" FontSize="11" FontWeight="SemiBold" Foreground="#6EE7B7" />
+                        <TextBox Text="{Binding AiInlineProposedCode, Mode=OneWay}"
+                                 IsReadOnly="True"
+                                 AcceptsReturn="True"
+                                 MaxHeight="180"
+                                 FontFamily="Cascadia Code, Consolas, monospace"
+                                 FontSize="11.5"
+                                 Background="Transparent" BorderThickness="0" Foreground="#E2E8F0" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <Button Content="✓ Accept (Apply)" Command="{Binding AcceptAiInlineEditCommand}" Background="#065F46" Foreground="#FFFFFF" Padding="10,4" CornerRadius="4" FontSize="11" FontWeight="SemiBold" />
+                            <Button Content="Reject" Command="{Binding CancelAiInlineEditCommand}" Background="#333333" Foreground="#D4D4D8" Padding="10,4" CornerRadius="4" FontSize="11" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- LSP Rename Symbol Overlay (F2) -->
+        <Border IsVisible="{Binding IsRenameOverlayVisible}"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,34,0,0"
+                Background="#252526"
+                BorderBrush="#3B82F6"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10"
+                BoxShadow="0 4 16 0 #80000000"
+                Width="340">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Rename Symbol Across Workspace (F2)" FontSize="11" FontWeight="SemiBold" Foreground="#93C5FD" />
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBox Grid.Column="0" x:Name="RenameSymbolBox" Text="{Binding RenameNewName, Mode=TwoWay}" FontSize="12.5" Background="#141417" Foreground="#F4F4F5" BorderBrush="#3F3F46" />
+                    <Button Grid.Column="1" Content="Rename" Command="{Binding ConfirmRenameSymbolCommand}" Margin="6,0,0,0" Background="#2563EB" Foreground="#FFFFFF" Padding="10,4" CornerRadius="3" FontSize="11" />
+                    <Button Grid.Column="2" Content="✕" Command="{Binding CancelRenameOverlayCommand}" Margin="4,0,0,0" Background="#333333" Foreground="#CCCCCC" Padding="8,4" CornerRadius="3" FontSize="11" />
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- LSP Completion Popup Overlay (Ctrl+Space) -->
+        <Border IsVisible="{Binding IsLspCompletionVisible}"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Margin="48,0,0,36"
+                Background="#1F1F24"
+                BorderBrush="#3B82F6"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="4"
+                BoxShadow="0 6 20 0 #90000000"
+                Width="340"
+                MaxHeight="220">
+            <Grid RowDefinitions="Auto,*">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="6,2,6,4">
+                    <TextBlock Grid.Column="0" Text="LSP Code Completion" FontSize="10.5" FontWeight="Bold" Foreground="#93C5FD" />
+                    <Button Grid.Column="1" Content="✕" x:Name="CloseCompletionBtn" Background="Transparent" Foreground="#A1A1AA" Padding="4,0" FontSize="10" />
+                </Grid>
+                <ListBox Grid.Row="1"
+                         x:Name="LspCompletionList"
+                         ItemsSource="{Binding LspCompletions}"
+                         SelectedItem="{Binding SelectedLspCompletion, Mode=TwoWay}"
+                         Background="Transparent"
+                         MaxHeight="180">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="lsp:LspCompletionItem">
+                            <Grid ColumnDefinitions="*,Auto" Margin="2,1">
+                                <TextBlock Grid.Column="0" Text="{Binding Label}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="12" Foreground="#F4F4F5" />
+                                <TextBlock Grid.Column="1" Text="{Binding Detail}" FontSize="10.5" Foreground="#94A3B8" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" MaxWidth="140" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+        </Border>
+
+        <!-- LSP Hover Info Card -->
+        <Border IsVisible="{Binding IsHoverTooltipVisible}"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Bottom"
+                Margin="48,0,0,36"
+                Background="#1E293B"
+                BorderBrush="#38BDF8"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="10,6"
+                MaxWidth="520">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Text="{Binding HoverTooltipText}" FontFamily="Cascadia Code, Consolas, monospace" FontSize="11.5" Foreground="#E0F2FE" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Content="✕" x:Name="CloseHoverBtn" Background="Transparent" Foreground="#94A3B8" Padding="4,0" FontSize="10" VerticalAlignment="Top" Margin="6,0,0,0" />
+            </Grid>
         </Border>
         </Grid>
     </Grid>

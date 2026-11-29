@@ -319,4 +319,213 @@ public static class TextManipulations
         }
         return count;
     }
+
+    public enum LineSortMode
+    {
+        Ascending,
+        Descending,
+        CaseInsensitiveAscending,
+        NumericAscending
+    }
+
+    public enum IdentifierCase
+    {
+        Camel,
+        Pascal,
+        Snake,
+        Kebab,
+        Constant,
+        Title
+    }
+
+    /// <summary>
+    /// Sorts lines according to the specified sort mode.
+    /// </summary>
+    public static List<string> SortLines(IReadOnlyList<string> lines, LineSortMode mode)
+    {
+        if (lines == null || lines.Count == 0)
+            return new List<string>();
+
+        return mode switch
+        {
+            LineSortMode.Ascending => lines.OrderBy(l => l, StringComparer.Ordinal).ToList(),
+            LineSortMode.Descending => lines.OrderByDescending(l => l, StringComparer.Ordinal).ToList(),
+            LineSortMode.CaseInsensitiveAscending => lines.OrderBy(l => l, StringComparer.OrdinalIgnoreCase).ToList(),
+            LineSortMode.NumericAscending => lines.OrderBy(l => TryExtractLeadingNumber(l, out double num) ? 0 : 1)
+                                                  .ThenBy(l => TryExtractLeadingNumber(l, out double num) ? num : 0.0)
+                                                  .ThenBy(l => l, StringComparer.Ordinal)
+                                                  .ToList(),
+            _ => new List<string>(lines)
+        };
+    }
+
+    private static bool TryExtractLeadingNumber(string line, out double number)
+    {
+        number = 0;
+        if (string.IsNullOrWhiteSpace(line))
+            return false;
+
+        string trimmed = line.TrimStart();
+        int len = 0;
+        bool hasDot = false;
+        if (trimmed.Length > 0 && (trimmed[0] == '-' || trimmed[0] == '+'))
+            len++;
+
+        while (len < trimmed.Length)
+        {
+            char c = trimmed[len];
+            if (char.IsDigit(c))
+            {
+                len++;
+            }
+            else if (c == '.' && !hasDot)
+            {
+                hasDot = true;
+                len++;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        if (len == 0 || (len == 1 && (trimmed[0] == '-' || trimmed[0] == '+' || trimmed[0] == '.')))
+            return false;
+
+        return double.TryParse(trimmed.Substring(0, len), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out number);
+    }
+
+    /// <summary>
+    /// Removes duplicate lines while preserving first-seen order.
+    /// </summary>
+    public static List<string> DeduplicateLines(IReadOnlyList<string> lines, StringComparison comparison = StringComparison.Ordinal)
+    {
+        if (lines == null || lines.Count == 0)
+            return new List<string>();
+
+        var comparer = comparison == StringComparison.OrdinalIgnoreCase
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        var seen = new HashSet<string>(comparer);
+        var result = new List<string>(lines.Count);
+
+        foreach (var line in lines)
+        {
+            if (seen.Add(line))
+            {
+                result.Add(line);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Removes empty or whitespace-only lines.
+    /// </summary>
+    public static List<string> RemoveEmptyLines(IReadOnlyList<string> lines, bool whitespaceOnlyAsEmpty = true)
+    {
+        if (lines == null || lines.Count == 0)
+            return new List<string>();
+
+        var result = new List<string>(lines.Count);
+        foreach (var line in lines)
+        {
+            bool empty = whitespaceOnlyAsEmpty ? string.IsNullOrWhiteSpace(line) : string.IsNullOrEmpty(line);
+            if (!empty)
+            {
+                result.Add(line);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Strips trailing horizontal whitespace from every line.
+    /// </summary>
+    public static List<string> TrimTrailingWhitespace(IReadOnlyList<string> lines)
+    {
+        if (lines == null || lines.Count == 0)
+            return new List<string>();
+
+        var result = new List<string>(lines.Count);
+        foreach (var line in lines)
+        {
+            result.Add(line.TrimEnd(' ', '\t'));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Splits an identifier or phrase into constituent lower-cased words and formats into the target identifier case.
+    /// Handles camelCase, PascalCase, snake_case, kebab-case, CONSTANT_CASE, and space-delimited text.
+    /// </summary>
+    public static string ConvertIdentifierCase(string input, IdentifierCase targetCase)
+    {
+        if (string.IsNullOrEmpty(input))
+            return string.Empty;
+
+        var words = TokenizeWords(input);
+        if (words.Count == 0)
+            return input;
+
+        return targetCase switch
+        {
+            IdentifierCase.Camel => string.Concat(words.Select((w, i) => i == 0 ? w.ToLowerInvariant() : Capitalize(w))),
+            IdentifierCase.Pascal => string.Concat(words.Select(Capitalize)),
+            IdentifierCase.Snake => string.Join("_", words.Select(w => w.ToLowerInvariant())),
+            IdentifierCase.Kebab => string.Join("-", words.Select(w => w.ToLowerInvariant())),
+            IdentifierCase.Constant => string.Join("_", words.Select(w => w.ToUpperInvariant())),
+            IdentifierCase.Title => string.Join(" ", words.Select(Capitalize)),
+            _ => input
+        };
+    }
+
+    private static List<string> TokenizeWords(string input)
+    {
+        var words = new List<string>();
+        var current = new StringBuilder();
+
+        for (int i = 0; i < input.Length; i++)
+        {
+            char c = input[i];
+            if (!char.IsLetterOrDigit(c))
+            {
+                if (current.Length > 0)
+                {
+                    words.Add(current.ToString());
+                    current.Clear();
+                }
+                continue;
+            }
+
+            if (current.Length > 0 && char.IsUpper(c))
+            {
+                char prev = current[^1];
+                bool prevLower = char.IsLower(prev) || char.IsDigit(prev);
+                bool nextLower = i + 1 < input.Length && char.IsLower(input[i + 1]);
+                if (prevLower || (char.IsUpper(prev) && nextLower))
+                {
+                    words.Add(current.ToString());
+                    current.Clear();
+                }
+            }
+
+            current.Append(c);
+        }
+
+        if (current.Length > 0)
+        {
+            words.Add(current.ToString());
+        }
+
+        return words;
+    }
+
+    private static string Capitalize(string word)
+    {
+        if (string.IsNullOrEmpty(word)) return string.Empty;
+        if (word.Length == 1) return word.ToUpperInvariant();
+        return char.ToUpperInvariant(word[0]) + word.Substring(1).ToLowerInvariant();
+    }
 }
