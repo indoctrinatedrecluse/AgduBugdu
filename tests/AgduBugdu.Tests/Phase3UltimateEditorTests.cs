@@ -1,12 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Pipes;
 using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using AgduBugdu.Core.Ai;
 using AgduBugdu.Core.Lsp;
@@ -22,10 +22,10 @@ public class Phase3UltimateEditorTests
     [Fact]
     public async Task LspClient_JsonRpcFramingAndProtocolCycle_WorksOverLiveStreams()
     {
-        using var c2sPipe = new AnonymousPipeServerStream(PipeDirection.Out);
-        using var s2cPipe = new AnonymousPipeServerStream(PipeDirection.In);
-        using var serverRead = new AnonymousPipeClientStream(PipeDirection.In, c2sPipe.ClientSafePipeHandle);
-        using var serverWrite = new AnonymousPipeClientStream(PipeDirection.Out, s2cPipe.ClientSafePipeHandle);
+        using var c2s = new ChannelStream();
+        using var s2c = new ChannelStream();
+        var serverRead = c2s;
+        var serverWrite = s2c;
 
         var serverTask = Task.Run(async () =>
         {
@@ -121,7 +121,7 @@ public class Phase3UltimateEditorTests
             }
         });
 
-        await using var client = new LspClient("csharp", s2cPipe, c2sPipe);
+        await using var client = new LspClient("csharp", s2c, c2s);
         var diagTcs = new TaskCompletionSource<List<LspDiagnostic>>();
         client.DiagnosticsPublished += (s, args) => diagTcs.TrySetResult(args.Diagnostics);
 
@@ -293,5 +293,76 @@ public class Phase3UltimateEditorTests
         await stream.WriteAsync(hdr);
         await stream.WriteAsync(body);
         await stream.FlushAsync();
+    }
+
+    private sealed class ChannelStream : Stream
+    {
+        private readonly Channel<byte[]> _channel = Channel.CreateUnbounded<byte[]>();
+        private byte[]? _current;
+        private int _pos;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            if (count <= 0) return;
+            var copy = new byte[count];
+            Buffer.BlockCopy(buffer, offset, copy, 0, count);
+            _channel.Writer.TryWrite(copy);
+        }
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+        {
+            Write(buffer, offset, count);
+            return Task.CompletedTask;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var copy = buffer.ToArray();
+            if (copy.Length > 0) _channel.Writer.TryWrite(copy);
+            return ValueTask.CompletedTask;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count)
+            => ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            while (_current == null || _pos >= _current.Length)
+            {
+                if (!await _channel.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
+                    return 0;
+                if (_channel.Reader.TryRead(out var chunk))
+                {
+                    _current = chunk;
+                    _pos = 0;
+                }
+            }
+
+            int toCopy = Math.Min(buffer.Length, _current.Length - _pos);
+            _current.AsMemory(_pos, toCopy).CopyTo(buffer);
+            _pos += toCopy;
+            return toCopy;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            _channel.Writer.TryComplete();
+            base.Dispose(disposing);
+        }
     }
 }

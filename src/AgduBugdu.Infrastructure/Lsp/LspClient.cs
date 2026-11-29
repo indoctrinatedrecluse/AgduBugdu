@@ -192,7 +192,7 @@ public sealed class LspClient : ILspClient
         if (!IsInitialized) return result;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
 
         var response = await _transport.SendRequestAsync("textDocument/definition", BuildTextDocPositionParams(filePath, oneBasedLine, oneBasedCol), cts.Token).ConfigureAwait(false);
         ParseLocations(response, result);
@@ -205,7 +205,7 @@ public sealed class LspClient : ILspClient
         if (!IsInitialized) return result;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
 
         var @params = new
         {
@@ -224,7 +224,7 @@ public sealed class LspClient : ILspClient
         if (!IsInitialized) return null;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(3));
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
 
         var response = await _transport.SendRequestAsync("textDocument/hover", BuildTextDocPositionParams(filePath, oneBasedLine, oneBasedCol), cts.Token).ConfigureAwait(false);
         if (response.ValueKind != JsonValueKind.Object) return null;
@@ -239,7 +239,7 @@ public sealed class LspClient : ILspClient
         if (!IsInitialized) return items;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(4));
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
 
         var response = await _transport.SendRequestAsync("textDocument/completion", BuildTextDocPositionParams(filePath, oneBasedLine, oneBasedCol), cts.Token).ConfigureAwait(false);
         JsonElement arrayElem = default;
@@ -278,7 +278,7 @@ public sealed class LspClient : ILspClient
         if (!IsInitialized || string.IsNullOrWhiteSpace(newName)) return null;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        cts.CancelAfter(TimeSpan.FromSeconds(5));
+        cts.CancelAfter(TimeSpan.FromSeconds(10));
 
         var @params = new
         {

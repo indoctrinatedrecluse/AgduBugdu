@@ -20,6 +20,9 @@ public sealed class JsonRpcStreamTransport : IAsyncDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pendingRequests = new();
     private readonly CancellationTokenSource _cts = new();
+    private readonly byte[] _readBuf = new byte[8192];
+    private int _bufPos;
+    private int _bufLen;
     private Task? _readLoopTask;
     private int _nextId;
 
@@ -130,6 +133,15 @@ public sealed class JsonRpcStreamTransport : IAsyncDisposable
                 int read = 0;
                 while (read < contentLength)
                 {
+                    if (_bufPos < _bufLen)
+                    {
+                        int copy = Math.Min(contentLength - read, _bufLen - _bufPos);
+                        Buffer.BlockCopy(_readBuf, _bufPos, buffer, read, copy);
+                        _bufPos += copy;
+                        read += copy;
+                        continue;
+                    }
+
                     int n = await _readerStream.ReadAsync(buffer, read, contentLength - read, ct).ConfigureAwait(false);
                     if (n <= 0)
                         return;
@@ -201,26 +213,36 @@ public sealed class JsonRpcStreamTransport : IAsyncDisposable
         }
     }
 
+    private async Task<int> ReadByteBufferedAsync(CancellationToken ct)
+    {
+        if (_bufPos >= _bufLen)
+        {
+            _bufPos = 0;
+            _bufLen = await _readerStream.ReadAsync(_readBuf, 0, _readBuf.Length, ct).ConfigureAwait(false);
+            if (_bufLen <= 0)
+                return -1;
+        }
+        return _readBuf[_bufPos++];
+    }
+
     private async Task<int> ReadContentLengthAsync(CancellationToken ct)
     {
         int contentLength = -1;
         var lineBytes = new List<byte>(64);
-        byte[] single = new byte[1];
 
         while (!ct.IsCancellationRequested)
         {
             lineBytes.Clear();
             while (true)
             {
-                int n = await _readerStream.ReadAsync(single, 0, 1, ct).ConfigureAwait(false);
-                if (n <= 0)
+                int b = await ReadByteBufferedAsync(ct).ConfigureAwait(false);
+                if (b < 0)
                     return -1;
 
-                byte b = single[0];
-                if (b == (byte)'\n')
+                if (b == '\n')
                     break;
-                if (b != (byte)'\r')
-                    lineBytes.Add(b);
+                if (b != '\r')
+                    lineBytes.Add((byte)b);
             }
 
             if (lineBytes.Count == 0)
