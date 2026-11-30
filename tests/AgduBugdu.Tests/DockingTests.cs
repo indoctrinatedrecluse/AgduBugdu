@@ -33,7 +33,7 @@ public class DockingTests
     [Fact]
     public void TestMainViewModelDockingInitialization()
     {
-        var vm = new MainViewModel();
+        using var vm = new MainViewModel();
         Assert.NotNull(vm.Layout);
         Assert.NotNull(vm.DockFactory);
         Assert.NotNull(vm.DockFactory.ExplorerTool);

@@ -12,7 +12,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_InitializesWithDefaultSession()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
 
         Assert.Single(vm.Sessions);
         Assert.NotNull(vm.SelectedSession);
@@ -25,7 +25,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_AddMultipleShellSessions_TracksNamesAndActive()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
 
         vm.AddCommandPrompt();
         Assert.Equal(2, vm.Sessions.Count);
@@ -45,7 +45,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_SelectSession_UpdatesActiveState()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         vm.AddPowerShell(); // PowerShell 2
 
         var first = vm.Sessions[0];
@@ -65,7 +65,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_CloseSession_SelectsRemainingSession()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         vm.AddCommandPrompt();
 
         var first = vm.Sessions[0];
@@ -81,7 +81,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_CloseAllSessions_RecreatesDefaultSession()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         var initial = vm.Sessions[0];
 
         vm.CloseSession(initial);
@@ -95,7 +95,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_ToggleSplitView_AssignsSplitSession()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         vm.AddGitBash();
 
         vm.ToggleSplitView();
@@ -111,7 +111,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_SearchMatches_CountsOccurrences()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         vm.TerminalOutput = "build succeeded\r\ntest succeeded\r\nall succeeded\r\n";
 
         vm.ToggleSearch();
@@ -132,7 +132,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_CommandDelegation_DispatchesToSelectedSession()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         vm.CommandInput = "echo hello";
         Assert.Equal("echo hello", vm.SelectedSession!.CommandInput);
 
@@ -167,7 +167,7 @@ public class TerminalTests
     [Fact]
     public void TerminalToolViewModel_TuiModeToggle_UpdatesStateAndVisualProperties()
     {
-        var vm = new TerminalToolViewModel();
+        using var vm = new TerminalToolViewModel();
         Assert.False(vm.IsTuiMode);
         Assert.Equal("🎮 TUI: OFF", vm.TuiModeButtonText);
 

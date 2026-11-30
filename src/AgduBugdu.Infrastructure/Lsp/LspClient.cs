@@ -123,7 +123,7 @@ public sealed class LspClient : ILspClient
         };
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromSeconds(12));
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(25));
 
         await _transport.SendRequestAsync("initialize", initParams, timeoutCts.Token).ConfigureAwait(false);
         await _transport.SendNotificationAsync("initialized", new { }, timeoutCts.Token).ConfigureAwait(false);

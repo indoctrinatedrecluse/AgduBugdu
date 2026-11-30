@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AgduBugdu.Infrastructure.Terminal;
@@ -59,7 +60,7 @@ public sealed class UnixPseudoTerminal : IDisposable
         _inputWriter.AutoFlush = true;
 
         // Drain stderr ("Script started/done" messages) so the child never blocks.
-        _ = Task.Run(() =>
+        _ = Task.Factory.StartNew(() =>
         {
             try
             {
@@ -67,7 +68,7 @@ public sealed class UnixPseudoTerminal : IDisposable
                 while (_process != null && _process.StandardError.BaseStream.Read(buffer, 0, buffer.Length) > 0) { }
             }
             catch { /* process gone */ }
-        });
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     public Task WriteAsync(string text)

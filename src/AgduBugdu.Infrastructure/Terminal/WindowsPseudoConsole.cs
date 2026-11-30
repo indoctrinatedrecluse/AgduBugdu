@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
@@ -129,7 +130,11 @@ public sealed class WindowsPseudoConsole : IDisposable
 
     private async Task WatchForExitAsync()
     {
-        await Task.Run(() => NativeMethods.WaitForSingleObject(_hProcess, NativeMethods.INFINITE));
+        await Task.Factory.StartNew(
+            () => NativeMethods.WaitForSingleObject(_hProcess, NativeMethods.INFINITE),
+            CancellationToken.None,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default);
         int code = 0;
         NativeMethods.GetExitCodeProcess(_hProcess, out code);
         IsRunning = false;

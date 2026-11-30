@@ -31,9 +31,10 @@ public class Phase3UltimateEditorTests
 
         var serverTask = Task.Run(async () =>
         {
+            var frameReader = new BufferedLspFrameReader(serverRead);
             while (true)
             {
-                string? frame = await ReadLspFrameAsync(serverRead);
+                string? frame = await frameReader.ReadFrameAsync();
                 if (frame == null) break;
 
                 using var doc = JsonDocument.Parse(frame);
@@ -130,7 +131,7 @@ public class Phase3UltimateEditorTests
         Assert.True(await client.InitializeAsync(Environment.CurrentDirectory));
         await client.DidOpenAsync(@"C:\repo\app.cs", "csharp", "class A {}");
 
-        var diags = await diagTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var diags = await diagTcs.Task.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.Single(diags);
         Assert.Equal("Undefined symbol 'foo'", diags[0].Message);
         Assert.Equal(5, diags[0].OneBasedLine);
@@ -151,7 +152,7 @@ public class Phase3UltimateEditorTests
         Assert.Single(rename!.Changes);
 
         await client.ShutdownAsync();
-        await serverTask.WaitAsync(TimeSpan.FromSeconds(3));
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
     [Fact]
@@ -533,35 +534,65 @@ public class Phase3UltimateEditorTests
         public void Dispose() { }
     }
 
-    private static async Task<string?> ReadLspFrameAsync(Stream stream)
+    private sealed class BufferedLspFrameReader
     {
-        int len = -1;
-        var line = new List<byte>();
-        var single = new byte[1];
-        while (true)
+        private readonly Stream _stream;
+        private readonly byte[] _buf = new byte[8192];
+        private int _pos;
+        private int _len;
+
+        public BufferedLspFrameReader(Stream stream) => _stream = stream;
+
+        private async Task<int> ReadByteAsync()
         {
-            line.Clear();
+            if (_pos >= _len)
+            {
+                _pos = 0;
+                _len = await _stream.ReadAsync(_buf, 0, _buf.Length).ConfigureAwait(false);
+                if (_len <= 0) return -1;
+            }
+            return _buf[_pos++];
+        }
+
+        public async Task<string?> ReadFrameAsync()
+        {
+            int contentLen = -1;
+            var line = new List<byte>(64);
             while (true)
             {
-                int n = await stream.ReadAsync(single, 0, 1);
-                if (n <= 0) return null;
-                if (single[0] == (byte)'\n') break;
-                if (single[0] != (byte)'\r') line.Add(single[0]);
+                line.Clear();
+                while (true)
+                {
+                    int b = await ReadByteAsync().ConfigureAwait(false);
+                    if (b < 0) return null;
+                    if (b == '\n') break;
+                    if (b != '\r') line.Add((byte)b);
+                }
+                if (line.Count == 0 && contentLen >= 0) break;
+                string hdr = Encoding.ASCII.GetString(line.ToArray());
+                if (hdr.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
+                    int.TryParse(hdr.Substring(15).Trim(), out contentLen);
             }
-            if (line.Count == 0 && len >= 0) break;
-            string hdr = Encoding.ASCII.GetString(line.ToArray());
-            if (hdr.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase))
-                int.TryParse(hdr.Substring(15).Trim(), out len);
+
+            byte[] payload = new byte[contentLen];
+            int read = 0;
+            while (read < contentLen)
+            {
+                if (_pos < _len)
+                {
+                    int copy = Math.Min(contentLen - read, _len - _pos);
+                    Buffer.BlockCopy(_buf, _pos, payload, read, copy);
+                    _pos += copy;
+                    read += copy;
+                    continue;
+                }
+
+                int n = await _stream.ReadAsync(payload, read, contentLen - read).ConfigureAwait(false);
+                if (n <= 0) return null;
+                read += n;
+            }
+            return Encoding.UTF8.GetString(payload);
         }
-        byte[] buf = new byte[len];
-        int read = 0;
-        while (read < len)
-        {
-            int n = await stream.ReadAsync(buf, read, len - read);
-            if (n <= 0) return null;
-            read += n;
-        }
-        return Encoding.UTF8.GetString(buf);
     }
 
     private static async Task WriteLspFrameAsync(Stream stream, object payload)

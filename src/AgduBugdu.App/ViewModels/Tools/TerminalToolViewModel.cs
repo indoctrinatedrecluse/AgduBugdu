@@ -9,7 +9,7 @@ using Dock.Model.Mvvm.Controls;
 
 namespace AgduBugdu.App.ViewModels.Tools;
 
-public partial class TerminalToolViewModel : Tool
+public partial class TerminalToolViewModel : Tool, IDisposable
 {
     public event EventHandler? ResetSizeRequested;
     public event EventHandler? MinimizeRequested;
@@ -338,5 +338,10 @@ public partial class TerminalToolViewModel : Tool
         }
         Sessions.Clear();
         return base.OnClose();
+    }
+
+    public void Dispose()
+    {
+        OnClose();
     }
 }

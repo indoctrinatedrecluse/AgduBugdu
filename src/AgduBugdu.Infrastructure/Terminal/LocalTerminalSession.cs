@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AgduBugdu.Infrastructure.Terminal;
@@ -54,7 +55,11 @@ public class LocalTerminalSession : ITerminalSession
                 conPty.Exited += (s, code) => Exited?.Invoke(this, code);
                 conPty.Start(BuildCommandLine(shell, args), workDir, 200, 60);
                 _conPty = conPty;
-                _ = Task.Run(() => ReadStreamBlocking(_conPty.OutputStream));
+                _ = Task.Factory.StartNew(
+                    () => ReadStreamBlocking(_conPty.OutputStream),
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
                 OutputReceived?.Invoke(this, $"[Terminal Started: {shell} in {workDir}]{Environment.NewLine}");
                 return;
             }
@@ -76,7 +81,11 @@ public class LocalTerminalSession : ITerminalSession
                 unixPty.Exited += (s, code) => Exited?.Invoke(this, code);
                 unixPty.Start(shell, args, workDir, 200, 60);
                 _unixPty = unixPty;
-                _ = Task.Run(() => ReadStreamBlocking(_unixPty.OutputStream));
+                _ = Task.Factory.StartNew(
+                    () => ReadStreamBlocking(_unixPty.OutputStream),
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning,
+                    TaskScheduler.Default);
                 OutputReceived?.Invoke(this, $"[Terminal Started: {shell} in {workDir}]{Environment.NewLine}");
                 return;
             }
