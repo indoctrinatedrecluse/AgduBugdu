@@ -7,12 +7,14 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
-    name: Build & Publish Release Assets
+    name: Build & Publish Core Assets
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -21,12 +23,6 @@ jobs:
           - os: ubuntu-latest
             rid: linux-x64
             asset_prefix: AgduBugdu-${{ github.ref_name }}-linux-x64
-          - os: macos-latest
-            rid: osx-x64
-            asset_prefix: AgduBugdu-${{ github.ref_name }}-osx-x64
-          - os: macos-latest
-            rid: osx-arm64
-            asset_prefix: AgduBugdu-${{ github.ref_name }}-osx-arm64
 
     steps:
       - name: Check out repository
@@ -79,11 +75,12 @@ jobs:
             exit 1
           }
 
-      # Linux/macOS specific: Create .tar.gz bundle in dist/
+      # Linux specific: Create .tar.gz bundle in dist/
       - name: Package Unix Archive (.tar.gz)
         if: matrix.os != 'windows-latest'
         run: |
           mkdir -p dist
+          chmod +x publish/${{ matrix.rid }}/AgduBugdu || true
           cd publish/${{ matrix.rid }}
           tar -czvf "../../dist/${{ matrix.asset_prefix }}.tar.gz" *
           cd ../..
@@ -94,9 +91,106 @@ jobs:
           name: assets-${{ matrix.rid }}
           path: dist/*
 
+  build_macos:
+    name: Build & Publish macOS Native
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            rid: osx-x64
+            asset_prefix: AgduBugdu-${{ github.ref_name }}-osx-x64
+          - os: macos-15
+            rid: osx-arm64
+            asset_prefix: AgduBugdu-${{ github.ref_name }}-osx-arm64
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build, Test and Publish via CI Runner Script
+        shell: pwsh
+        run: ./tools/ci-build.ps1 -Rid ${{ matrix.rid }} -Configuration Release -RunTests
+
+      - name: Package Unix Archive (.tar.gz)
+        run: |
+          mkdir -p dist
+          chmod +x publish/${{ matrix.rid }}/AgduBugdu || true
+          cd publish/${{ matrix.rid }}
+          tar -czvf "../../dist/${{ matrix.asset_prefix }}.tar.gz" *
+          cd ../..
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.rid }}
+          path: dist/*
+
+  build_macos_fallback:
+    name: Cross-Publish Missing macOS Assets
+    needs: [build, build_macos]
+    if: ${{ always() && needs.build.result == 'success' && needs.build_macos.result != 'cancelled' && needs.build_macos.result != 'success' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-x64
+            asset_prefix: AgduBugdu-${{ github.ref_name }}-osx-x64
+          - rid: osx-arm64
+            asset_prefix: AgduBugdu-${{ github.ref_name }}-osx-arm64
+
+    steps:
+      - name: Check if native macOS artifact already exists
+        id: existing
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: assets-${{ matrix.rid }}
+          path: existing-dist
+
+      - name: Check out repository
+        if: steps.existing.outcome != 'success'
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        if: steps.existing.outcome != 'success'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Cross-Publish macOS Bundle via CI Runner Script
+        if: steps.existing.outcome != 'success'
+        shell: pwsh
+        run: ./tools/ci-build.ps1 -Rid ${{ matrix.rid }} -Configuration Release
+
+      - name: Package Unix Archive (.tar.gz)
+        if: steps.existing.outcome != 'success'
+        run: |
+          mkdir -p dist
+          chmod +x publish/${{ matrix.rid }}/AgduBugdu || true
+          cd publish/${{ matrix.rid }}
+          tar -czvf "../../dist/${{ matrix.asset_prefix }}.tar.gz" *
+          cd ../..
+
+      - name: Upload Fallback macOS Artifacts
+        if: steps.existing.outcome != 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets-${{ matrix.rid }}
+          path: dist/*
+
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [build, build_macos, build_macos_fallback]
+    if: ${{ always() && needs.build.result == 'success' && needs.build_macos.result != 'cancelled' && needs.build_macos_fallback.result != 'cancelled' && (needs.build_macos.result == 'success' || needs.build_macos_fallback.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
