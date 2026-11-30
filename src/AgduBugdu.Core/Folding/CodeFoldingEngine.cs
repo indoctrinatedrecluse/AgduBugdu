@@ -26,8 +26,9 @@ public class CodeFoldSection
 
 public static class CodeFoldingEngine
 {
-    private static readonly Regex RegionStartRegex = new(@"^\s*(?:#|//\s*#)\s*region\b(?:\s+(.*))?", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex RegionEndRegex = new(@"^\s*(?:#|//\s*#)\s*endregion\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+    private static readonly Regex RegionStartRegex = new(@"^\s*(?:#|//\s*#)\s*region\b(?:\s+(.*))?", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexTimeout);
+    private static readonly Regex RegionEndRegex = new(@"^\s*(?:#|//\s*#)\s*endregion\b", RegexOptions.IgnoreCase | RegexOptions.Compiled, RegexTimeout);
 
     /// <summary>
     /// Analyzes the text and discovers all valid folding ranges across braces, custom #regions, multi-line comments, and indent blocks.
@@ -111,7 +112,21 @@ public static class CodeFoldingEngine
         for (int i = 0; i < lines.Length; i++)
         {
             string line = lines[i];
-            var startMatch = RegionStartRegex.Match(line);
+            Match startMatch;
+            bool isEnd = false;
+            try
+            {
+                startMatch = RegionStartRegex.Match(line);
+                if (!startMatch.Success && regionStack.Count > 0)
+                {
+                    isEnd = RegionEndRegex.IsMatch(line);
+                }
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                continue;
+            }
+
             if (startMatch.Success)
             {
                 string name = startMatch.Groups[1].Value.Trim();
@@ -119,7 +134,7 @@ public static class CodeFoldingEngine
                 int offset = lineOffsets[i];
                 regionStack.Push((i + 1, offset, name));
             }
-            else if (RegionEndRegex.IsMatch(line) && regionStack.Count > 0)
+            else if (isEnd && regionStack.Count > 0)
             {
                 var (startLine, startOffset, name) = regionStack.Pop();
                 int endLine = i + 1;

@@ -54,3 +54,7 @@ desktop.ini
 ## Extensions / Plugins Runtime Output
 extensions/*/bin/
 extensions/*/obj/
+
+## Local User Settings & Secrets
+settings.json
+*.local.json

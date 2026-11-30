@@ -1,11 +1,11 @@
 using System;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using AgduBugdu.Core;
 using AgduBugdu.Core.Licensing;
+using AgduBugdu.Core.Security;
 using Avalonia.Controls.ApplicationLifetimes;
 
 namespace AgduBugdu.App.ViewModels;
@@ -151,26 +151,13 @@ THIS SOFTWARE IS PROVIDED ""AS IS"", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IM
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AboutModalViewModel] Clipboard write failed: {ex.Message}");
+        }
     }
 
-    private static void OpenUrl(string url)
-    {
-        try
-        {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
-            {
-                Process.Start("xdg-open", url);
-            }
-            else if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
-            {
-                Process.Start("open", url);
-            }
-        }
-        catch { }
-    }
+    public static bool IsHttpsUrl(string? url) => UrlSecurityHelper.IsSafeHttpsUrl(url);
+
+    private static void OpenUrl(string url) => UrlSecurityHelper.TryOpenHttpsUrl(url);
 }

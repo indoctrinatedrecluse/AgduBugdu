@@ -7,57 +7,71 @@ namespace AgduBugdu.Core.Symbols;
 
 public static class CodeSymbolParser
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     private static readonly Regex CSharpTypeRegex = new(
         @"^\s*(?:(?:public|private|protected|internal|static|abstract|sealed|partial)\s+)*(?:class|interface|struct|record|enum)\s+([A-Za-z0-9_]+)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex CSharpMethodRegex = new(
         @"^\s*(?:(?:public|private|protected|internal|static|virtual|override|abstract|async|new)\s+)+(?:[A-Za-z0-9_<>?,\[\]\s]+\s+)?([A-Za-z0-9_]+)\s*\(([^)]*)\)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex CSharpPropRegex = new(
         @"^\s*(?:(?:public|private|protected|internal|static|virtual|override)\s+)+(?:[A-Za-z0-9_<>?,\[\]\s]+)\s+([A-Za-z0-9_]+)\s*\{\s*(?:get|set|init)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex PythonClassRegex = new(
         @"^\s*class\s+([A-Za-z0-9_]+)(?:\s*\(([^)]*)\))?:",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex PythonDefRegex = new(
         @"^\s*(?:async\s+)?def\s+([A-Za-z0-9_]+)\s*\(([^)]*)\):",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex RustFnRegex = new(
         @"^\s*(?:pub(?:\([^)]+\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z0-9_]+)\s*(?:<[^>]+>)?\s*\(([^)]*)\)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex RustTypeRegex = new(
         @"^\s*(?:pub(?:\([^)]+\))?\s+)?(?:struct|enum|trait|union|type)\s+([A-Za-z0-9_]+)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex RustImplRegex = new(
         @"^\s*impl(?:\s*<[^>]+>)?\s+(?:([A-Za-z0-9_]+)\s+for\s+)?([A-Za-z0-9_]+)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex GoFuncRegex = new(
         @"^\s*func\s+(?:\((?:[A-Za-z0-9_*\s]+)\)\s+)?([A-Za-z0-9_]+)\s*\(([^)]*)\)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex GoTypeRegex = new(
         @"^\s*type\s+([A-Za-z0-9_]+)\s+(?:struct|interface)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex JsTsFuncRegex = new(
         @"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex JsTsClassRegex = new(
         @"^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?(?:class|interface|type)\s+([A-Za-z0-9_]+)",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
 
     private static readonly Regex MarkdownHeadingRegex = new(
         @"^(#{1,6})\s+(.+)$",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
+
+    private static Match SafeMatch(Regex regex, string input)
+    {
+        try
+        {
+            return regex.Match(input);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Match.Empty;
+        }
+    }
 
     public static List<CodeSymbol> Parse(string filePath, string content) => ParseSymbols(content, filePath);
 
@@ -220,7 +234,7 @@ public static class CodeSymbolParser
 
     private static void ParseCSharpLikeLine(string line, int lineNum, List<CodeSymbol> symbols)
     {
-        var mType = CSharpTypeRegex.Match(line);
+        var mType = SafeMatch(CSharpTypeRegex, line);
         if (mType.Success)
         {
             string name = mType.Groups[1].Value;
@@ -240,7 +254,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mProp = CSharpPropRegex.Match(line);
+        var mProp = SafeMatch(CSharpPropRegex, line);
         if (mProp.Success)
         {
             symbols.Add(new CodeSymbol
@@ -253,7 +267,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mMethod = CSharpMethodRegex.Match(line);
+        var mMethod = SafeMatch(CSharpMethodRegex, line);
         if (mMethod.Success)
         {
             string name = mMethod.Groups[1].Value;
@@ -272,7 +286,7 @@ public static class CodeSymbolParser
 
     private static void ParsePythonLine(string line, int lineNum, List<CodeSymbol> symbols)
     {
-        var mClass = PythonClassRegex.Match(line);
+        var mClass = SafeMatch(PythonClassRegex, line);
         if (mClass.Success)
         {
             symbols.Add(new CodeSymbol
@@ -285,7 +299,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mDef = PythonDefRegex.Match(line);
+        var mDef = SafeMatch(PythonDefRegex, line);
         if (mDef.Success)
         {
             string name = mDef.Groups[1].Value;
@@ -301,7 +315,7 @@ public static class CodeSymbolParser
 
     private static void ParseRustLine(string line, int lineNum, List<CodeSymbol> symbols)
     {
-        var mType = RustTypeRegex.Match(line);
+        var mType = SafeMatch(RustTypeRegex, line);
         if (mType.Success)
         {
             SymbolKind kind = line.Contains("enum ") ? SymbolKind.Enum
@@ -318,7 +332,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mImpl = RustImplRegex.Match(line);
+        var mImpl = SafeMatch(RustImplRegex, line);
         if (mImpl.Success)
         {
             string target = mImpl.Groups[2].Value;
@@ -332,7 +346,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mFn = RustFnRegex.Match(line);
+        var mFn = SafeMatch(RustFnRegex, line);
         if (mFn.Success)
         {
             symbols.Add(new CodeSymbol
@@ -347,7 +361,7 @@ public static class CodeSymbolParser
 
     private static void ParseGoLine(string line, int lineNum, List<CodeSymbol> symbols)
     {
-        var mType = GoTypeRegex.Match(line);
+        var mType = SafeMatch(GoTypeRegex, line);
         if (mType.Success)
         {
             symbols.Add(new CodeSymbol
@@ -360,7 +374,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mFunc = GoFuncRegex.Match(line);
+        var mFunc = SafeMatch(GoFuncRegex, line);
         if (mFunc.Success)
         {
             symbols.Add(new CodeSymbol
@@ -375,7 +389,7 @@ public static class CodeSymbolParser
 
     private static void ParseJsTsLine(string line, int lineNum, List<CodeSymbol> symbols)
     {
-        var mClass = JsTsClassRegex.Match(line);
+        var mClass = SafeMatch(JsTsClassRegex, line);
         if (mClass.Success)
         {
             symbols.Add(new CodeSymbol
@@ -388,7 +402,7 @@ public static class CodeSymbolParser
             return;
         }
 
-        var mFunc = JsTsFuncRegex.Match(line);
+        var mFunc = SafeMatch(JsTsFuncRegex, line);
         if (mFunc.Success)
         {
             symbols.Add(new CodeSymbol
@@ -403,7 +417,7 @@ public static class CodeSymbolParser
 
     private static void ParseMarkdownLine(string line, int lineNum, List<CodeSymbol> symbols)
     {
-        var mHead = MarkdownHeadingRegex.Match(line);
+        var mHead = SafeMatch(MarkdownHeadingRegex, line);
         if (mHead.Success)
         {
             int level = mHead.Groups[1].Value.Length;

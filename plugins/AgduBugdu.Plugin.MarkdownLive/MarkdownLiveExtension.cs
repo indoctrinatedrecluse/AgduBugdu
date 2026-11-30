@@ -177,8 +177,8 @@ public class MarkdownPreviewViewModel
             {
                 var encoded = System.Net.WebUtility.HtmlEncode(trimmed);
                 // Simple bold and code formatting
-                var parsed = Regex.Replace(encoded, @"\*\*(.+?)\*\*", "<b>$1</b>");
-                parsed = Regex.Replace(parsed, @"`(.+?)`", "<code>$1</code>");
+                var parsed = Regex.Replace(encoded, @"\*\*(.+?)\*\*", "<b>$1</b>", RegexOptions.None, TimeSpan.FromSeconds(1));
+                parsed = Regex.Replace(parsed, @"`(.+?)`", "<code>$1</code>", RegexOptions.None, TimeSpan.FromSeconds(1));
                 sb.AppendLine($"<p>{parsed}</p>");
             }
         }

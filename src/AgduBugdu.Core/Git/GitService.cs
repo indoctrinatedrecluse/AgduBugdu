@@ -45,9 +45,35 @@ public interface IGitService
 
 public class GitService : IGitService
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     private static readonly Regex BranchHeaderRegex = new(
         @"^##\s+(?:(?:No commits yet on )?(?<branch>[^\s\.]+)|HEAD \(no branch\))(?:\.\.\.(?<upstream>[^\s]+))?(?:\s+\[(?:ahead\s+(?<ahead>\d+))?(?:,?\s*behind\s+(?<behind>\d+))?\])?",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled, RegexTimeout);
+
+    private static readonly Regex CommitHashRegex = new(
+        @"\[(?:\S+\s+)?([a-f0-9]{7,})\]",
+        RegexOptions.Compiled, RegexTimeout);
+
+    private static readonly Regex StashLineRegex = new(
+        @"stash@\{(\d+)\}:\s*(.*)",
+        RegexOptions.Compiled, RegexTimeout);
+
+    private static readonly Regex DiffHunkRegex = new(
+        @"@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@",
+        RegexOptions.Compiled, RegexTimeout);
+
+    private static Match SafeMatch(Regex regex, string input)
+    {
+        try
+        {
+            return regex.Match(input);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return Match.Empty;
+        }
+    }
 
     public async Task<bool> IsGitInstalledAsync()
     {
@@ -155,7 +181,7 @@ public class GitService : IGitService
         {
             // Extract commit hash if available
             string hash = string.Empty;
-            var match = Regex.Match(stdout, @"\[(?:\S+\s+)?([a-f0-9]{7,})\]");
+            var match = SafeMatch(CommitHashRegex, stdout);
             if (match.Success)
             {
                 hash = match.Groups[1].Value;
@@ -336,7 +362,7 @@ public class GitService : IGitService
         while ((line = reader.ReadLine()) != null)
         {
             // e.g. stash@{0}: WIP on master: 63d9728 feat...
-            var match = Regex.Match(line, @"stash@\{(\d+)\}:\s*(.*)");
+            var match = SafeMatch(StashLineRegex, line);
             if (match.Success)
             {
                 int idx = int.Parse(match.Groups[1].Value);
@@ -493,7 +519,7 @@ public class GitService : IGitService
             if (line.StartsWith("@@"))
             {
                 // @@ -start,count +start,count @@
-                var match = Regex.Match(line, @"@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@");
+                var match = SafeMatch(DiffHunkRegex, line);
                 if (match.Success)
                 {
                     int oStart = int.Parse(match.Groups[1].Value);
@@ -575,7 +601,7 @@ public class GitService : IGitService
         {
             if (line.StartsWith("##"))
             {
-                var match = BranchHeaderRegex.Match(line);
+                var match = SafeMatch(BranchHeaderRegex, line);
                 if (match.Success)
                 {
                     if (match.Groups["branch"].Success)

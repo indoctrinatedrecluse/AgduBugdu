@@ -200,4 +200,26 @@ public class SqliteExplorerViewModel
 
         return sb.ToString();
     }
+
+    public string FormatResultAsCsv()
+    {
+        if (LastQueryResult == null || LastQueryResult.ColumnNames.Count == 0)
+            return string.Empty;
+
+        static string EscapeCsv(string? val)
+        {
+            if (string.IsNullOrEmpty(val)) return string.Empty;
+            if (val.Contains('"') || val.Contains(',') || val.Contains('\n') || val.Contains('\r'))
+                return $"\"{val.Replace("\"", "\"\"")}\"";
+            return val;
+        }
+
+        var sb = new StringBuilder();
+        sb.AppendLine(string.Join(",", LastQueryResult.ColumnNames.ConvertAll(EscapeCsv)));
+        foreach (var row in LastQueryResult.Rows)
+        {
+            sb.AppendLine(string.Join(",", row.ConvertAll(v => EscapeCsv(v?.ToString()))));
+        }
+        return sb.ToString();
+    }
 }

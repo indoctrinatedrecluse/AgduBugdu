@@ -43,6 +43,24 @@
 
                 <!-- Action Buttons -->
                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Content="Format JSON"
+                            Command="{Binding FormatBodyCommand}"
+                            FontSize="10"
+                            Padding="8,3"
+                            Background="#2D2D30"
+                            Foreground="#A7F3D0" />
+                    <Button Content="Copy cURL"
+                            Command="{Binding CopyAsCurlCommand}"
+                            FontSize="10"
+                            Padding="8,3"
+                            Background="#2D2D30"
+                            Foreground="#93C5FD" />
+                    <Button Content="Copy Resp"
+                            Command="{Binding CopyResponseCommand}"
+                            FontSize="10"
+                            Padding="8,3"
+                            Background="#2D2D30"
+                            Foreground="#CBD5E1" />
                     <Button Content="Clear History"
                             Command="{Binding ClearHistoryCommand}"
                             FontSize="10"

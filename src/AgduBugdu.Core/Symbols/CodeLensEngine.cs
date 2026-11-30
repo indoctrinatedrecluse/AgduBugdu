@@ -18,14 +18,18 @@ public class CodeLensItem
 
 public static class CodeLensEngine
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     // Matches methods, classes, interfaces, records, properties
     private static readonly Regex SymbolDefRegex = new(
         @"(?:(?:public|private|protected|internal|static|async|virtual|override|abstract|sealed)\s+)*(?:(?:class|interface|struct|record|enum)\s+(?<type>\w+)|(?<ret>[\w\<\>,\?]+(?:\s*\[\s*\])?)\s+(?<method>\w+)\s*\((?<params>[^\)]*)\)|(?<propType>[\w\<\>,\?]+(?:\s*\[\s*\])?)\s+(?<prop>\w+)\s*\{\s*(?:get|set|init))",
-        RegexOptions.Compiled | RegexOptions.Multiline);
+        RegexOptions.Compiled | RegexOptions.Multiline,
+        RegexTimeout);
 
     private static readonly Regex TestAttributeRegex = new(
         @"\[\s*(?:Fact|Test|Theory|TestMethod)\b",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        RegexTimeout);
 
     /// <summary>
     /// Computes CodeLens entries for a document's source text.
@@ -43,7 +47,16 @@ public static class CodeLensEngine
         var lines = text.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
         var lineOffsets = BuildLineOffsets(text);
 
-        var matches = SymbolDefRegex.Matches(text);
+        MatchCollection matches;
+        try
+        {
+            matches = SymbolDefRegex.Matches(text);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return result;
+        }
+
         foreach (Match m in matches)
         {
             string name = string.Empty;
@@ -78,10 +91,17 @@ public static class CodeLensEngine
                 // Check previous 3 lines for test attribute
                 for (int back = Math.Max(0, lineIndex - 3); back < lineIndex; back++)
                 {
-                    if (TestAttributeRegex.IsMatch(lines[back]))
+                    try
                     {
-                        isTest = true;
-                        break;
+                        if (TestAttributeRegex.IsMatch(lines[back]))
+                        {
+                            isTest = true;
+                            break;
+                        }
+                    }
+                    catch (RegexMatchTimeoutException)
+                    {
+                        // Skip timed-out attribute match cleanly
                     }
                 }
                 if (!isTest && (name.StartsWith("Test", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Test", StringComparison.OrdinalIgnoreCase) || name.EndsWith("Tests", StringComparison.OrdinalIgnoreCase)))
@@ -123,8 +143,12 @@ public static class CodeLensEngine
         try
         {
             var pattern = $@"\b{Regex.Escape(identifier)}\b";
-            var matches = Regex.Matches(text, pattern);
+            var matches = Regex.Matches(text, pattern, RegexOptions.None, RegexTimeout);
             return Math.Max(0, matches.Count - 1);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return 0;
         }
         catch
         {

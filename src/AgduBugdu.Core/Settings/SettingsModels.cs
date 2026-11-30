@@ -129,7 +129,10 @@ public interface ISettingsService
 {
     AppSettings CurrentSettings { get; }
     event EventHandler<AppSettings>? SettingsChanged;
+    event EventHandler<string>? PersistenceErrorOccurred;
     AppSettings LoadSettings();
     void SaveSettings(AppSettings? settings = null);
     void ResetToDefaults();
+    AiSettings GetResolvedAiSettings();
+    string ResolveSecret(string? valueOrReference);
 }

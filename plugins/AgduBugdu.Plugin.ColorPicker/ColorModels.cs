@@ -145,7 +145,7 @@ public class ColorValue
         }
 
         // 2. rgb(r, g, b)
-        var rgbMatch = Regex.Match(input, @"rgb\s*\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", RegexOptions.IgnoreCase);
+        var rgbMatch = Regex.Match(input, @"rgb\s*\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
         if (rgbMatch.Success)
         {
             byte r = byte.Parse(rgbMatch.Groups[1].Value);

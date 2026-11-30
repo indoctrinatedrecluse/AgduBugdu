@@ -71,7 +71,7 @@ public static class HttpFileParser
         }
 
         // Split by ### delimiter
-        var blocks = Regex.Split(content, @"(?m)^###.*$");
+        var blocks = Regex.Split(content, @"(?m)^###.*$", RegexOptions.None, TimeSpan.FromSeconds(2));
 
         foreach (var rawBlock in blocks)
         {

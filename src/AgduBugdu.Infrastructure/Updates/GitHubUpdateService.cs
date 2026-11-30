@@ -10,21 +10,32 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AgduBugdu.Core;
+using AgduBugdu.Core.Security;
 using AgduBugdu.Core.Updates;
 
 namespace AgduBugdu.Infrastructure.Updates;
 
 public class GitHubUpdateService : IUpdateService
 {
-    private static readonly HttpClient _httpClient = new()
-    {
-        Timeout = TimeSpan.FromSeconds(30)
-    };
+    private readonly HttpClient _httpClient;
 
-    static GitHubUpdateService()
+    public GitHubUpdateService(HttpClient? httpClient = null)
     {
-        _httpClient.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AgduBugdu-Editor", AppVersionInfo.CurrentVersion));
-        _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github.v3+json"));
+        _httpClient = httpClient ?? SharedDefaultClient;
+    }
+
+    private static readonly HttpClient SharedDefaultClient = CreateDefaultClient();
+
+    private static HttpClient CreateDefaultClient()
+    {
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(15) };
+        var client = new HttpClient(handler, disposeHandler: true)
+        {
+            Timeout = TimeSpan.FromSeconds(30)
+        };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("AgduBugdu-Editor", AppVersionInfo.CurrentVersion));
+        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github.v3+json"));
+        return client;
     }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
@@ -95,17 +106,18 @@ public class GitHubUpdateService : IUpdateService
         IProgress<UpdateDownloadProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(updateInfo.DownloadUrl))
+        if (!UrlSecurityHelper.IsSafeHttpsUrl(updateInfo.DownloadUrl))
         {
-            throw new InvalidOperationException("No download URL available for this update.");
+            throw new InvalidOperationException("Download URL is missing or does not use HTTPS.");
         }
 
         string tempDir = Path.Combine(Path.GetTempPath(), "AgduBugdu_Updates");
         Directory.CreateDirectory(tempDir);
 
-        string fileName = !string.IsNullOrWhiteSpace(updateInfo.AssetFileName)
-            ? updateInfo.AssetFileName
-            : $"AgduBugdu-v{updateInfo.LatestVersion}-installer.exe";
+        string safeFileName = Path.GetFileName(updateInfo.AssetFileName ?? string.Empty);
+        string fileName = !string.IsNullOrWhiteSpace(safeFileName)
+            ? safeFileName
+            : $"AgduBugdu-v{Path.GetFileName(updateInfo.LatestVersion)}-installer.exe";
 
         string destinationPath = Path.Combine(tempDir, fileName);
 
@@ -168,7 +180,9 @@ public class GitHubUpdateService : IUpdateService
 
                 if (silent)
                 {
-                    psi.Arguments = "/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS";
+                    psi.ArgumentList.Add("/SILENT");
+                    psi.ArgumentList.Add("/CLOSEAPPLICATIONS");
+                    psi.ArgumentList.Add("/RESTARTAPPLICATIONS");
                 }
 
                 var process = Process.Start(psi);
@@ -188,12 +202,13 @@ public class GitHubUpdateService : IUpdateService
                 // Non-exe packages (e.g. portable zip or tar.gz)
                 if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 {
-                    Process.Start(new ProcessStartInfo
+                    var explorerPsi = new ProcessStartInfo
                     {
                         FileName = "explorer.exe",
-                        Arguments = $"/select,\"{installerPath}\"",
-                        UseShellExecute = true
-                    });
+                        UseShellExecute = false
+                    };
+                    explorerPsi.ArgumentList.Add($"/select,{installerPath}");
+                    Process.Start(explorerPsi);
                 }
                 else
                 {
@@ -206,9 +221,9 @@ public class GitHubUpdateService : IUpdateService
                 return true;
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Return false if launch failed (e.g. UAC prompt declined)
+            Trace.TraceWarning($"[GitHubUpdateService] LaunchInstallerAndExit failed: {ex.Message}");
         }
 
         return false;
@@ -216,7 +231,7 @@ public class GitHubUpdateService : IUpdateService
 
     public async Task<bool> VerifyChecksumAsync(string filePath, string checksumsUrl, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) || string.IsNullOrWhiteSpace(checksumsUrl))
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) || !UrlSecurityHelper.IsSafeHttpsUrl(checksumsUrl))
             return false;
 
         try

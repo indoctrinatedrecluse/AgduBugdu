@@ -4,7 +4,9 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using AgduBugdu.App.Controllers;
 using AgduBugdu.App.Docking;
+using AgduBugdu.Infrastructure.Http;
 using AgduBugdu.App.Themes;
 using AgduBugdu.App.ViewModels.Documents;
 using AgduBugdu.App.ViewModels.Tools;
@@ -172,6 +174,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         SaveCurrentSession();
+        _codeLensController.Dispose();
+        _dockFactory?.AiChatTool?.Dispose();
         _dockFactory?.TerminalTool?.OnClose();
         _ = _lspManager.DisposeAsync();
         _aiService.Dispose();
@@ -192,7 +196,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly LspManager _lspManager = new();
     private readonly IAiService _aiService = new AiService();
     private readonly HashSet<EditorDocumentViewModel> _attachedDocuments = new();
-    private readonly List<string> _recentlyClosedDocuments = new();
+    private readonly WorkspaceController _workspaceController;
+    private readonly SessionController _sessionController;
+    private readonly CodeLensController _codeLensController;
+    private readonly SettingsController _settingsController;
     private MarkdownLiveExtension? _markdownExtension;
     private DataGridLiveExtension? _csvExtension;
     private PdfLiveExtension? _pdfExtension;
@@ -380,7 +387,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _updateService = new GitHubUpdateService();
         _updateModal = new UpdateModalViewModel(_updateService);
 
-        _licenseService = new LicenseService();
+        _licenseService = new LicenseService(httpClient: SharedHttpClients.LicenseHttpClient);
         _licenseModal = new LicenseModalViewModel(_licenseService);
         _aboutModal = new AboutModalViewModel(_licenseService);
         _licenseService.LicenseChanged += OnLicenseChanged;
@@ -392,6 +399,55 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _settingsModal = new SettingsModalViewModel(_settingsService);
         _settingsModal.SettingsApplied += (s, e) => ApplySettingsToEnvironment();
         _settingsModal.KeymapChanged += (s, e) => KeymapSynchronized?.Invoke(this, EventArgs.Empty);
+
+        _codeLensController = new CodeLensController(
+            _gitService,
+            () => _workspaceService.CurrentDirectory,
+            msg => StatusMessage = msg,
+            _dockFactory.OutputTool,
+            FocusOutput);
+
+        _workspaceController = new WorkspaceController(
+            _dockFactory,
+            _workspaceService,
+            _editorService,
+            _recentItemsManager,
+            _sessionService,
+            _settingsService,
+            _lspManager,
+            RecentMenuItems,
+            name => ActiveWorkspaceName = name,
+            msg => StatusMessage = msg,
+            AttachDocumentEvents,
+            doc => _ = _codeLensController.RefreshDocumentAuthorAndCodeLensAsync(doc),
+            SaveCurrentSession,
+            GetActiveEditorDocument,
+            GetTopLevel,
+            () => _licenseService.CurrentLicense.IsPaid,
+            () => LicenseModal.Show(),
+            () => _pdfExtension);
+
+        _sessionController = new SessionController(
+            _sessionService,
+            _settingsService,
+            _dockFactory,
+            () => _workspaceService.CurrentDirectory,
+            GetActiveEditorDocument,
+            AttachDocumentEvents,
+            OpenFolder,
+            msg => StatusMessage = msg);
+
+        _settingsController = new SettingsController(
+            _settingsService,
+            _dockFactory,
+            GetAllEditorDocuments,
+            GetActiveEditorDocument,
+            SetLonelyDarkTheme,
+            SetSolarizedContrastTheme,
+            brush => AccentBrush = brush,
+            vim => IsVimModeEnabled = vim,
+            badge => VimStatusBadge = badge,
+            msg => StatusMessage = msg);
 
         // Register default productivity snippets across all supported languages
         foreach (var snip in BuiltInSnippets.GetDefaultSnippets())
@@ -842,52 +898,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
         });
     }
 
-    public void RefreshRecentItems()
-    {
-        RecentMenuItems.Clear();
-
-        var folders = _recentItemsManager.GetRecentFolders(6);
-        foreach (var dir in folders)
-        {
-            var name = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-            RecentMenuItems.Add(new RecentEntryViewModel
-            {
-                DisplayText = $"📁 {name} ({dir})",
-                FullPath = dir,
-                Command = new RelayCommand(() => OpenFolder(dir))
-            });
-        }
-
-        var files = _recentItemsManager.GetRecentFiles(10);
-        foreach (var file in files)
-        {
-            var name = Path.GetFileName(file);
-            RecentMenuItems.Add(new RecentEntryViewModel
-            {
-                DisplayText = $"📄 {name} ({file})",
-                FullPath = file,
-                Command = new RelayCommand(() => OpenFile(file))
-            });
-        }
-
-        if (RecentMenuItems.Count > 0)
-        {
-            RecentMenuItems.Add(new RecentEntryViewModel
-            {
-                DisplayText = "🧹 Clear Recently Opened",
-                FullPath = string.Empty,
-                Command = new RelayCommand(ClearRecentItems)
-            });
-        }
-    }
+    public void RefreshRecentItems() => _workspaceController.RefreshRecentItems();
 
     [RelayCommand]
-    public void ClearRecentItems()
-    {
-        _recentItemsManager.ClearAll();
-        RefreshRecentItems();
-        StatusMessage = "Cleared recently opened files and workspaces";
-    }
+    public void ClearRecentItems() => _workspaceController.ClearRecentItems();
 
     private void AttachDocumentEvents(EditorDocumentViewModel doc)
     {
@@ -983,118 +997,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private async void RefreshDocumentAuthorAndCodeLens(EditorDocumentViewModel doc)
-    {
-        string? author = null;
-        var wsDir = _workspaceService.CurrentDirectory;
-        if (!string.IsNullOrEmpty(doc.FilePath) && !string.IsNullOrEmpty(wsDir) && Directory.Exists(wsDir))
-        {
-            try
-            {
-                author = await _gitService.GetFileLastAuthorAsync(wsDir, doc.FilePath);
-            }
-            catch
-            {
-                author = null;
-            }
-        }
-
-        Func<string, int>? workspaceCounter = null;
-        if (!string.IsNullOrEmpty(wsDir) && Directory.Exists(wsDir))
-        {
-            workspaceCounter = (symbol) =>
-            {
-                try
-                {
-                    int count = 0;
-                    var files = Directory.EnumerateFiles(wsDir, "*.*", SearchOption.AllDirectories)
-                        .Where(f => !f.Contains(".git") && !f.Contains("bin") && !f.Contains("obj") && !f.Contains("node_modules"))
-                        .Take(50);
-                    foreach (var f in files)
-                    {
-                        var ext = Path.GetExtension(f).ToLowerInvariant();
-                        if (ext is ".cs" or ".cpp" or ".c" or ".h" or ".java" or ".go" or ".rs" or ".py" or ".js" or ".ts")
-                        {
-                            var content = File.ReadAllText(f);
-                            count += System.Text.RegularExpressions.Regex.Matches(content, $@"\b{System.Text.RegularExpressions.Regex.Escape(symbol)}\b").Count;
-                        }
-                    }
-                    return Math.Max(0, count - 1);
-                }
-                catch
-                {
-                    return 0;
-                }
-            };
-        }
-
-        doc.RefreshCodeLenses(author, workspaceCounter);
-    }
+        => await _codeLensController.RefreshDocumentAuthorAndCodeLensAsync(doc);
 
     private async void ExecuteTestRunner(string testName)
-    {
-        var workspaceDir = _workspaceService.CurrentDirectory;
-        if (string.IsNullOrEmpty(workspaceDir) || !Directory.Exists(workspaceDir))
-        {
-            StatusMessage = $"Cannot run test '{testName}': no workspace directory opened.";
-            return;
-        }
-
-        StatusMessage = $"Running test '{testName}'...";
-        _dockFactory.OutputTool?.AppendLog($"[TestRunner] Starting: dotnet test --filter \"FullyQualifiedName~{testName.Replace("\"", "\\\"")}\"", "Info");
-        FocusOutput();
-
-        try
-        {
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "dotnet",
-                Arguments = $"test --filter \"FullyQualifiedName~{testName.Replace("\"", "\\\"")}\"",
-                WorkingDirectory = workspaceDir,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-
-            using var process = new System.Diagnostics.Process { StartInfo = psi };
-            process.OutputDataReceived += (s, e) =>
-            {
-                if (!string.IsNullOrEmpty(e.Data))
-                {
-                    _dockFactory.OutputTool?.AppendLog(e.Data, "Info");
-                }
-            };
-            process.ErrorDataReceived += (s, e) =>
-            {
-                if (!string.IsNullOrEmpty(e.Data))
-                {
-                    _dockFactory.OutputTool?.AppendLog(e.Data, "Error");
-                }
-            };
-
-            process.Start();
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode == 0)
-            {
-                StatusMessage = $"Test '{testName}' PASSED";
-                _dockFactory.OutputTool?.AppendLog($"[TestRunner] Test '{testName}' PASSED (Exit Code: 0)", "Info");
-            }
-            else
-            {
-                StatusMessage = $"Test '{testName}' FAILED (Exit Code: {process.ExitCode})";
-                _dockFactory.OutputTool?.AppendLog($"[TestRunner] Test '{testName}' FAILED (Exit Code: {process.ExitCode})", "Error");
-            }
-        }
-        catch (Exception ex)
-        {
-            StatusMessage = $"Error running test '{testName}': {ex.Message}";
-            _dockFactory.OutputTool?.AppendLog($"[TestRunner] Execution failed: {ex.Message}", "Error");
-        }
-    }
+        => await _codeLensController.ExecuteTestRunnerAsync(testName);
 
     private void RegisterDefaultCommands()
     {
@@ -1251,37 +1157,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void ApplySettingsToEnvironment()
-    {
-        var settings = _settingsService?.CurrentSettings;
-        if (settings == null) return;
-
-        // Apply theme
-        if (settings.Theme.ThemeMode == "SolarizedContrast")
-        {
-            SetSolarizedContrastTheme();
-        }
-        else
-        {
-            SetLonelyDarkTheme();
-        }
-
-        // Apply custom accent color if valid
-        if (!string.IsNullOrWhiteSpace(settings.Theme.AccentColorHex) && Avalonia.Media.Color.TryParse(settings.Theme.AccentColorHex, out var customAccent))
-        {
-            AccentBrush = new Avalonia.Media.SolidColorBrush(customAccent);
-        }
-
-        // Apply editor settings to all open documents
-        IsVimModeEnabled = settings.Editor.EnableVimMode;
-        foreach (var doc in GetAllEditorDocuments())
-        {
-            doc.ApplySettings(settings.Editor);
-        }
-        var active = GetActiveEditorDocument();
-        if (active != null) VimStatusBadge = active.VimModeBadge;
-        _dockFactory.AiChatTool?.RefreshProviderBadge();
-    }
+    public void ApplySettingsToEnvironment() => _settingsController.ApplySettingsToEnvironment();
 
     [RelayCommand]
     public void Undo() => GetActiveEditorDocument()?.Undo();
@@ -1666,11 +1542,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
         if (_dockFactory.AiChatTool != null)
         {
-            _dockFactory.AiChatTool.GetSettingsFunc = () => _settingsService.CurrentSettings.Ai;
+            _dockFactory.AiChatTool.GetSettingsFunc = () => _settingsService.GetResolvedAiSettings();
             _dockFactory.AiChatTool.SaveSettingsAction = aiSettings =>
             {
-                _settingsService.CurrentSettings.Ai = aiSettings.Clone();
-                _settingsService.SaveSettings(_settingsService.CurrentSettings);
+                var updated = _settingsService.CurrentSettings.Clone();
+                updated.Ai = aiSettings.Clone();
+                _settingsService.SaveSettings(updated);
             };
             _dockFactory.AiChatTool.GetWorkspaceRootFunc = () => _workspaceService.CurrentDirectory;
             _dockFactory.AiChatTool.GetDiagnosticsFunc = () => _lspManager.GetAllDiagnostics();
@@ -1688,6 +1565,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
             };
             _dockFactory.AiChatTool.OpenAiSettingsRequested += (s, e) => OpenSettings("AI");
             _dockFactory.AiChatTool.RefreshProviderBadge();
+        }
+
+        if (_dockFactory.TodoTool != null)
+        {
+            _dockFactory.TodoTool.ExportMarkdownRequested += (s, md) =>
+            {
+                CreateNewDocument("TODO_Report.md", md);
+                StatusMessage = "Exported TODO report to editor.";
+            };
+        }
+
+        if (_dockFactory.SqliteExplorerTool != null)
+        {
+            _dockFactory.SqliteExplorerTool.ExportDocumentRequested += (s, doc) =>
+            {
+                CreateNewDocument(doc.FileName, doc.Content);
+                StatusMessage = $"Exported {doc.FileName} to editor.";
+            };
         }
     }
 
@@ -1900,7 +1795,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     private async Task HandleAiInlineEditAsync(EditorDocumentViewModel doc, string targetCode, string prompt)
     {
-        var resp = await _aiService.EditCodeAsync(_settingsService.CurrentSettings.Ai, doc.FilePath, targetCode, prompt);
+        var resp = await _aiService.EditCodeAsync(_settingsService.GetResolvedAiSettings(), doc.FilePath, targetCode, prompt);
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             doc.IsAiInlineBusy = false;
@@ -1926,7 +1821,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         string suffix = full.Substring(offset);
 
         StatusMessage = "AI: Requesting inline completion...";
-        var resp = await _aiService.CompleteInlineAsync(_settingsService.CurrentSettings.Ai, doc.FilePath, prefix, suffix);
+        var resp = await _aiService.CompleteInlineAsync(_settingsService.GetResolvedAiSettings(), doc.FilePath, prefix, suffix);
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             if (resp.Success && !string.IsNullOrEmpty(resp.Content))
@@ -2297,26 +2192,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     public void CreateNewDocument(string? defaultFileName = null, string? initialContent = null)
-    {
-        if (_dockFactory.DocumentDock != null)
-        {
-            var fileName = string.IsNullOrWhiteSpace(defaultFileName) ? "Untitled.txt" : defaultFileName;
-            var newDoc = new EditorDocumentViewModel
-            {
-                FileName = fileName,
-                Title = fileName,
-                TextDocument = new AvaloniaEdit.Document.TextDocument(initialContent ?? string.Empty)
-            };
-            if (_settingsService?.CurrentSettings != null)
-            {
-                newDoc.ApplySettings(_settingsService.CurrentSettings.Editor);
-            }
-            AttachDocumentEvents(newDoc);
-            _dockFactory.AddDockable(_dockFactory.DocumentDock, newDoc);
-            _dockFactory.SetActiveDockable(newDoc);
-            StatusMessage = $"Created {fileName}";
-        }
-    }
+        => _workspaceController.CreateNewDocument(defaultFileName, initialContent);
 
     public EditorDocumentViewModel? GetActiveEditorDocument()
     {
@@ -2339,217 +2215,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
         return null;
     }
 
-    public void SaveCurrentSession()
-    {
-        try
-        {
-            var session = new WorkspaceSessionData
-            {
-                WorkspaceFolderPath = _workspaceService.CurrentDirectory,
-                IsSplitActive = _dockFactory.IsSplitActive,
-                IsBottomPaneMinimized = _dockFactory.IsBottomPaneMinimized,
-                ActiveLeftToolId = _dockFactory.LeftDock?.ActiveDockable?.Id,
-                ActiveBottomToolId = _dockFactory.BottomDock?.ActiveDockable?.Id
-            };
+    public void SaveCurrentSession() => _sessionController.SaveCurrentSession();
 
-            var activeDoc = GetActiveEditorDocument();
-            session.ActiveDocumentPath = activeDoc?.FilePath;
-            session.ActiveDocumentId = activeDoc?.DocumentId;
-
-            var activeSwaps = new List<string>();
-
-            DocumentSessionData BuildDocData(EditorDocumentViewModel doc)
-            {
-                bool isUntitled = string.IsNullOrEmpty(doc.FilePath);
-                bool needsSwap = doc.IsModified || (isUntitled && !doc.IsDefaultWelcomeBuffer);
-                string? swapPath = null;
-                if (needsSwap)
-                {
-                    swapPath = _sessionService.SaveSwapBuffer(doc.DocumentId, doc.GetText());
-                    doc.SwapFilePath = swapPath;
-                    activeSwaps.Add(swapPath);
-                }
-                else if (!string.IsNullOrEmpty(doc.SwapFilePath))
-                {
-                    _sessionService.DeleteSwapBuffer(doc.SwapFilePath);
-                    doc.SwapFilePath = null;
-                }
-
-                return new DocumentSessionData
-                {
-                    DocumentId = doc.DocumentId,
-                    FilePath = doc.FilePath,
-                    FileName = doc.FileName,
-                    IsUntitled = isUntitled,
-                    IsDirty = doc.IsModified,
-                    SwapFilePath = swapPath,
-                    EncodingName = doc.EncodingName,
-                    LineEnding = doc.LineEnding,
-                    CaretLine = doc.Line,
-                    CaretColumn = doc.Column,
-                    IsPinned = doc.IsPinned
-                };
-            }
-
-            if (_dockFactory.DocumentDock?.VisibleDockables != null)
-            {
-                foreach (var doc in _dockFactory.DocumentDock.VisibleDockables.OfType<EditorDocumentViewModel>())
-                {
-                    if (doc.IsDefaultWelcomeBuffer && !doc.IsModified)
-                        continue;
-
-                    if (doc.IsUntitled || File.Exists(doc.FilePath))
-                    {
-                        session.PrimaryDocuments.Add(BuildDocData(doc));
-                    }
-                }
-            }
-
-            if (_dockFactory.SecondaryDocumentDock?.VisibleDockables != null)
-            {
-                foreach (var doc in _dockFactory.SecondaryDocumentDock.VisibleDockables.OfType<EditorDocumentViewModel>())
-                {
-                    if (doc.IsUntitled || File.Exists(doc.FilePath))
-                    {
-                        session.SecondaryDocuments.Add(BuildDocData(doc));
-                    }
-                }
-            }
-
-            _sessionService.SaveSession(session);
-            _sessionService.PruneOrphanedSwapBuffers(activeSwaps);
-        }
-        catch { }
-    }
-
-    public void RestoreSession()
-    {
-        try
-        {
-            var session = _sessionService.LoadSession();
-            if (session == null) return;
-
-            if (!string.IsNullOrEmpty(session.WorkspaceFolderPath) && Directory.Exists(session.WorkspaceFolderPath))
-            {
-                OpenFolder(session.WorkspaceFolderPath);
-            }
-
-            if (session.IsSplitActive)
-            {
-                _dockFactory.SplitEditor(string.Equals(session.SplitOrientation, "Vertical", StringComparison.OrdinalIgnoreCase)
-                    ? Orientation.Vertical
-                    : Orientation.Horizontal);
-            }
-
-            EditorDocumentViewModel? RestoreDocIntoDock(DocumentSessionData docData, IDocumentDock targetDock)
-            {
-                EditorDocumentViewModel? doc = null;
-                if (!docData.IsUntitled && !string.IsNullOrEmpty(docData.FilePath) && File.Exists(docData.FilePath))
-                {
-                    doc = targetDock.VisibleDockables?
-                        .OfType<EditorDocumentViewModel>()
-                        .FirstOrDefault(d => string.Equals(d.FilePath, docData.FilePath, StringComparison.OrdinalIgnoreCase));
-
-                    if (doc == null)
-                    {
-                        doc = EditorDocumentViewModel.FromFile(docData.FilePath);
-                        if (_settingsService?.CurrentSettings != null)
-                            doc.ApplySettings(_settingsService.CurrentSettings.Editor);
-                        AttachDocumentEvents(doc);
-                        _dockFactory.AddDockable(targetDock, doc);
-                    }
-                }
-                else if (docData.IsUntitled)
-                {
-                    doc = new EditorDocumentViewModel
-                    {
-                        DocumentId = string.IsNullOrEmpty(docData.DocumentId) ? Guid.NewGuid().ToString("N") : docData.DocumentId,
-                        FileName = string.IsNullOrEmpty(docData.FileName) ? "Scratchpad.txt" : docData.FileName,
-                        Title = string.IsNullOrEmpty(docData.FileName) ? "Scratchpad.txt" : docData.FileName
-                    };
-                    if (_settingsService?.CurrentSettings != null)
-                        doc.ApplySettings(_settingsService.CurrentSettings.Editor);
-                    AttachDocumentEvents(doc);
-                    _dockFactory.AddDockable(targetDock, doc);
-                }
-
-                if (doc != null)
-                {
-                    doc.DocumentId = string.IsNullOrEmpty(docData.DocumentId) ? doc.DocumentId : docData.DocumentId;
-                    doc.IsPinned = docData.IsPinned;
-                    if (!string.IsNullOrEmpty(docData.SwapFilePath))
-                    {
-                        var swapContent = _sessionService.LoadSwapBuffer(docData.SwapFilePath);
-                        if (swapContent != null)
-                        {
-                            doc.SwapFilePath = docData.SwapFilePath;
-                            doc.RestoreUnsavedContent(swapContent);
-                        }
-                    }
-                    doc.NavigateTo(docData.CaretLine, docData.CaretColumn);
-                }
-
-                return doc;
-            }
-
-            EditorDocumentViewModel? docToFocus = null;
-            bool restoredAny = false;
-
-            if (_dockFactory.DocumentDock != null)
-            {
-                foreach (var docData in session.PrimaryDocuments)
-                {
-                    var restored = RestoreDocIntoDock(docData, _dockFactory.DocumentDock);
-                    if (restored != null)
-                    {
-                        restoredAny = true;
-                        if (restored.DocumentId == session.ActiveDocumentId ||
-                            (!string.IsNullOrEmpty(session.ActiveDocumentPath) && string.Equals(restored.FilePath, session.ActiveDocumentPath, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            docToFocus = restored;
-                        }
-                    }
-                }
-            }
-
-            if (session.IsSplitActive && _dockFactory.SecondaryDocumentDock != null)
-            {
-                foreach (var docData in session.SecondaryDocuments)
-                {
-                    var restored = RestoreDocIntoDock(docData, _dockFactory.SecondaryDocumentDock);
-                    if (restored != null)
-                    {
-                        restoredAny = true;
-                        if (restored.DocumentId == session.ActiveDocumentId ||
-                            (!string.IsNullOrEmpty(session.ActiveDocumentPath) && string.Equals(restored.FilePath, session.ActiveDocumentPath, StringComparison.OrdinalIgnoreCase)))
-                        {
-                            docToFocus = restored;
-                        }
-                    }
-                }
-            }
-
-            // Remove untouched default Welcome tab if we restored user documents
-            if (restoredAny && _dockFactory.DocumentDock?.VisibleDockables != null)
-            {
-                var welcome = _dockFactory.DocumentDock.VisibleDockables
-                    .OfType<EditorDocumentViewModel>()
-                    .FirstOrDefault(d => d.IsDefaultWelcomeBuffer && !d.IsModified);
-                if (welcome != null)
-                {
-                    _dockFactory.DocumentDock.VisibleDockables.Remove(welcome);
-                }
-            }
-
-            if (docToFocus != null)
-            {
-                _dockFactory.SetActiveDockable(docToFocus);
-            }
-
-            StatusMessage = "Restored previous workspace session & unsaved buffers.";
-        }
-        catch { }
-    }
+    public void RestoreSession() => _sessionController.RestoreSession();
 
     [RelayCommand]
     public void SplitEditorRight()
@@ -2613,59 +2281,13 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public void CloseActiveTab()
-    {
-        var activeDoc = GetActiveEditorDocument();
-        if (activeDoc == null) return;
-
-        if (!string.IsNullOrEmpty(activeDoc.SwapFilePath))
-        {
-            _sessionService.DeleteSwapBuffer(activeDoc.SwapFilePath);
-            activeDoc.SwapFilePath = null;
-        }
-
-        if (!string.IsNullOrEmpty(activeDoc.FilePath))
-        {
-            _recentlyClosedDocuments.Add(activeDoc.FilePath);
-            _editorService.NotifyClosed(activeDoc.FilePath);
-        }
-
-        if (_dockFactory.DocumentDock?.VisibleDockables?.Contains(activeDoc) == true)
-        {
-            _dockFactory.DocumentDock.VisibleDockables.Remove(activeDoc);
-        }
-        else if (_dockFactory.SecondaryDocumentDock?.VisibleDockables?.Contains(activeDoc) == true)
-        {
-            _dockFactory.SecondaryDocumentDock.VisibleDockables.Remove(activeDoc);
-            if (_dockFactory.SecondaryDocumentDock.VisibleDockables.Count == 0)
-            {
-                _dockFactory.CloseSplit();
-            }
-        }
-
-        SaveCurrentSession();
-    }
+    public void CloseActiveTab() => _workspaceController.CloseActiveTab();
 
     [RelayCommand]
-    public void ReopenClosedTab()
-    {
-        if (_recentlyClosedDocuments.Count > 0)
-        {
-            string path = _recentlyClosedDocuments[^1];
-            _recentlyClosedDocuments.RemoveAt(_recentlyClosedDocuments.Count - 1);
-            if (File.Exists(path))
-            {
-                OpenFile(path);
-                StatusMessage = $"Reopened closed file: {Path.GetFileName(path)}";
-            }
-        }
-    }
+    public void ReopenClosedTab() => _workspaceController.ReopenClosedTab();
 
     [RelayCommand]
-    public void RestorePreviousSession()
-    {
-        RestoreSession();
-    }
+    public void RestorePreviousSession() => RestoreSession();
 
     public void InsertSnippet(Snippet snippet)
     {
@@ -2686,319 +2308,28 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    public async Task OpenFileAsync()
-    {
-        var topLevel = GetTopLevel();
-        if (topLevel?.StorageProvider == null)
-            return;
-
-        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = "Open File",
-            AllowMultiple = false
-        });
-
-        if (files.Count > 0)
-        {
-            var filePath = files[0].Path.LocalPath;
-            OpenFile(filePath);
-        }
-    }
+    public Task OpenFileAsync() => _workspaceController.OpenFileAsync();
 
     [RelayCommand]
-    public async Task OpenFolderAsync()
-    {
-        var topLevel = GetTopLevel();
-        if (topLevel?.StorageProvider == null)
-            return;
+    public Task OpenFolderAsync() => _workspaceController.OpenFolderAsync();
 
-        var folders = await topLevel.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
-        {
-            Title = "Open Workspace Folder",
-            AllowMultiple = false
-        });
+    public void OpenFolder(string folderPath) => _workspaceController.OpenFolder(folderPath);
 
-        if (folders.Count > 0)
-        {
-            var folderPath = folders[0].Path.LocalPath;
-            OpenFolder(folderPath);
-        }
-    }
+    public void OpenFile(string filePath) => _workspaceController.OpenFile(filePath, 1, 1);
 
-    public void OpenFolder(string folderPath)
-    {
-        if (!Directory.Exists(folderPath))
-            return;
+    public void OpenFile(string filePath, int line, int column = 1) => _workspaceController.OpenFile(filePath, line, column);
 
-        var folderName = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        ActiveWorkspaceName = folderName;
-        StatusMessage = $"Workspace: {folderName}";
+    public void OpenMarkdownPreview(string filePath) => _workspaceController.OpenMarkdownPreview(filePath);
 
-        _workspaceService.SetWorkspaceDirect(folderPath);
-        _dockFactory.ExplorerTool?.LoadFolder(folderPath);
-        _dockFactory.SearchTool?.SetWorkspace(folderPath);
-        _dockFactory.GitTool?.SetWorkspace(folderPath);
-        _dockFactory.TerminalTool?.Restart(folderPath);
-        _lspManager.WorkspaceRoot = folderPath;
-        _dockFactory.ProblemsTool?.SetWorkspace(folderPath);
+    public void OpenCsvPreview(string filePath) => _workspaceController.OpenCsvPreview(filePath);
 
-        _recentItemsManager.AddRecentFolder(folderPath);
-        RefreshRecentItems();
-
-        if (_dockFactory.DocumentDock?.VisibleDockables != null)
-        {
-            foreach (var doc in _dockFactory.DocumentDock.VisibleDockables.OfType<EditorDocumentViewModel>())
-            {
-                RefreshDocumentAuthorAndCodeLens(doc);
-            }
-        }
-        if (_dockFactory.SecondaryDocumentDock?.VisibleDockables != null)
-        {
-            foreach (var doc in _dockFactory.SecondaryDocumentDock.VisibleDockables.OfType<EditorDocumentViewModel>())
-            {
-                RefreshDocumentAuthorAndCodeLens(doc);
-            }
-        }
-    }
-
-    public void OpenFile(string filePath)
-    {
-        OpenFile(filePath, 1, 1);
-    }
-
-    public void OpenFile(string filePath, int line, int column = 1)
-    {
-        if (!File.Exists(filePath))
-            return;
-
-        _recentItemsManager.AddRecentFile(filePath);
-        RefreshRecentItems();
-
-        if (filePath.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
-        {
-            OpenPdfPreview(filePath);
-            return;
-        }
-
-        // Check if already opened in primary dock
-        var existingPrim = _dockFactory.DocumentDock?.VisibleDockables?
-            .OfType<EditorDocumentViewModel>()
-            .FirstOrDefault(d => string.Equals(d.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
-
-        if (existingPrim != null)
-        {
-            _dockFactory.SetActiveDockable(existingPrim);
-            AttachDocumentEvents(existingPrim);
-            existingPrim.NavigateTo(line, column);
-            StatusMessage = $"Switched to {existingPrim.FileName}";
-            _editorService.NotifyOpened(filePath);
-            SaveCurrentSession();
-            return;
-        }
-
-        // Check if already opened in secondary dock
-        var existingSec = _dockFactory.SecondaryDocumentDock?.VisibleDockables?
-            .OfType<EditorDocumentViewModel>()
-            .FirstOrDefault(d => string.Equals(d.FilePath, filePath, StringComparison.OrdinalIgnoreCase));
-
-        if (existingSec != null)
-        {
-            _dockFactory.SetActiveDockable(existingSec);
-            AttachDocumentEvents(existingSec);
-            existingSec.NavigateTo(line, column);
-            StatusMessage = $"Switched to {existingSec.FileName}";
-            _editorService.NotifyOpened(filePath);
-            SaveCurrentSession();
-            return;
-        }
-
-        IDocumentDock? targetDock = _dockFactory.DocumentDock;
-        if (_dockFactory.IsSplitActive && _dockFactory.SecondaryDocumentDock != null &&
-            _dockFactory.ActiveDockable != null &&
-            _dockFactory.SecondaryDocumentDock.VisibleDockables?.Contains(_dockFactory.ActiveDockable) == true)
-        {
-            targetDock = _dockFactory.SecondaryDocumentDock;
-        }
-
-        if (targetDock != null)
-        {
-            var doc = EditorDocumentViewModel.FromFile(filePath);
-            if (_settingsService?.CurrentSettings != null)
-            {
-                doc.ApplySettings(_settingsService.CurrentSettings.Editor);
-            }
-            AttachDocumentEvents(doc);
-            doc.NavigateTo(line, column);
-            _dockFactory.AddDockable(targetDock, doc);
-            _dockFactory.SetActiveDockable(doc);
-            StatusMessage = $"Opened {doc.FileName}";
-            _editorService.NotifyOpened(filePath);
-            SaveCurrentSession();
-        }
-    }
-
-    public void OpenMarkdownPreview(string filePath)
-    {
-        if (!File.Exists(filePath)) return;
-        if (!_licenseService.CurrentLicense.IsPaid)
-        {
-            StatusMessage = "🔒 Markdown Live Preview is locked in Trial mode. Activate an Admin, Dev, or User license to unlock.";
-            LicenseModal.Show();
-            return;
-        }
-
-        var previewTitle = $"Preview: {Path.GetFileName(filePath)}";
-        var existing = _dockFactory.DocumentDock?.VisibleDockables?
-            .OfType<MarkdownDocumentViewModel>()
-            .FirstOrDefault(d => d.FilePath.Equals(filePath, StringComparison.OrdinalIgnoreCase) || d.Title == previewTitle);
-
-        if (existing != null)
-        {
-            existing.Reload();
-            _dockFactory.SetActiveDockable(existing);
-            return;
-        }
-
-        var previewDoc = new MarkdownDocumentViewModel();
-        previewDoc.LoadFile(filePath);
-        _dockFactory.AddDockable(_dockFactory.DocumentDock!, previewDoc);
-        _dockFactory.SetActiveDockable(previewDoc);
-        StatusMessage = $"Opened Visual Markdown Preview for {Path.GetFileName(filePath)}";
-    }
-
-    public void OpenCsvPreview(string filePath)
-    {
-        if (!File.Exists(filePath)) return;
-        if (!_licenseService.CurrentLicense.IsPaid)
-        {
-            StatusMessage = "🔒 Live Data Table is locked in Trial mode. Activate an Admin, Dev, or User license to unlock.";
-            LicenseModal.Show();
-            return;
-        }
-
-        var previewTitle = $"Table: {Path.GetFileName(filePath)}";
-        var existing = _dockFactory.DocumentDock?.VisibleDockables?
-            .OfType<CsvDocumentViewModel>()
-            .FirstOrDefault(d => d.FilePath.Equals(filePath, StringComparison.OrdinalIgnoreCase) || d.Title == previewTitle);
-
-        if (existing != null)
-        {
-            existing.Reload();
-            _dockFactory.SetActiveDockable(existing);
-            return;
-        }
-
-        var previewDoc = new CsvDocumentViewModel();
-        previewDoc.LoadFile(filePath);
-        _dockFactory.AddDockable(_dockFactory.DocumentDock!, previewDoc);
-        _dockFactory.SetActiveDockable(previewDoc);
-        StatusMessage = $"Opened Interactive Data Table for {Path.GetFileName(filePath)}";
-    }
-
-    public void OpenPdfPreview(string filePath)
-    {
-        if (!File.Exists(filePath)) return;
-        if (!_licenseService.CurrentLicense.IsPaid)
-        {
-            StatusMessage = "🔒 Live PDF Viewer & Editor is locked in Trial mode. Activate an Admin, Dev, or User license to unlock.";
-            LicenseModal.Show();
-            return;
-        }
-
-        var previewTitle = $"PDF: {Path.GetFileName(filePath)}";
-        var existing = _dockFactory.DocumentDock?.VisibleDockables?
-            .OfType<EditorDocumentViewModel>()
-            .FirstOrDefault(d => d.Title == previewTitle);
-
-        if (existing != null)
-        {
-            _dockFactory.SetActiveDockable(existing);
-            return;
-        }
-
-        var textContent = _pdfExtension?.GetPreviewDocument(filePath) 
-            ?? PdfEngine.ToFormattedSummary(PdfEngine.LoadDocument(filePath), 1);
-
-        var previewDoc = new EditorDocumentViewModel
-        {
-            FileName = previewTitle,
-            Title = previewTitle,
-            FilePath = filePath,
-            IsReadOnly = true,
-            TextDocument = new AvaloniaEdit.Document.TextDocument(textContent)
-        };
-        AttachDocumentEvents(previewDoc);
-        _dockFactory.AddDockable(_dockFactory.DocumentDock!, previewDoc);
-        _dockFactory.SetActiveDockable(previewDoc);
-        StatusMessage = $"Opened Live PDF Viewer & Editor for {Path.GetFileName(filePath)}";
-    }
+    public void OpenPdfPreview(string filePath) => _workspaceController.OpenPdfPreview(filePath);
 
     [RelayCommand]
-    public async Task SaveFileAsync()
-    {
-        var activeDoc = GetActiveEditorDocument();
-        if (activeDoc != null)
-        {
-            if (string.IsNullOrEmpty(activeDoc.FilePath))
-            {
-                await SaveFileAsAsync();
-            }
-            else
-            {
-                activeDoc.Save();
-                if (!string.IsNullOrEmpty(activeDoc.SwapFilePath))
-                {
-                    _sessionService.DeleteSwapBuffer(activeDoc.SwapFilePath);
-                    activeDoc.SwapFilePath = null;
-                }
-                SaveCurrentSession();
-                StatusMessage = $"Saved {activeDoc.FileName}";
-                _editorService.NotifySaved(activeDoc.FilePath);
-                if (_settingsService?.CurrentSettings.Lsp.Enabled == true)
-                {
-                    _ = _lspManager.NotifyFileSavedAsync(activeDoc.FilePath, activeDoc.GetText());
-                }
-                _recentItemsManager.AddRecentFile(activeDoc.FilePath);
-                RefreshRecentItems();
-                _ = _dockFactory.GitTool?.RefreshAsync();
-            }
-        }
-    }
+    public Task SaveFileAsync() => _workspaceController.SaveFileAsync();
 
     [RelayCommand]
-    public async Task SaveFileAsAsync()
-    {
-        var activeDoc = GetActiveEditorDocument();
-        if (activeDoc != null)
-        {
-            var topLevel = GetTopLevel();
-            if (topLevel?.StorageProvider == null)
-                return;
-
-            var file = await topLevel.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-            {
-                Title = "Save File As",
-                SuggestedFileName = activeDoc.FileName.TrimEnd('*')
-            });
-
-            if (file != null)
-            {
-                var newPath = file.Path.LocalPath;
-                activeDoc.SaveAs(newPath);
-                if (!string.IsNullOrEmpty(activeDoc.SwapFilePath))
-                {
-                    _sessionService.DeleteSwapBuffer(activeDoc.SwapFilePath);
-                    activeDoc.SwapFilePath = null;
-                }
-                SaveCurrentSession();
-                StatusMessage = $"Saved as {activeDoc.FileName}";
-                _editorService.NotifySaved(newPath);
-                _recentItemsManager.AddRecentFile(newPath);
-                RefreshRecentItems();
-                _ = _dockFactory.GitTool?.RefreshAsync();
-            }
-        }
-    }
+    public Task SaveFileAsAsync() => _workspaceController.SaveFileAsAsync();
 
     private static TopLevel? GetTopLevel()
     {

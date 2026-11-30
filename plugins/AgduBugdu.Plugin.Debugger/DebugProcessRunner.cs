@@ -9,17 +9,19 @@ namespace AgduBugdu.Plugin.Debugger;
 
 public static class DebugProcessRunner
 {
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(2);
+
     private static readonly Regex DotNetStackRegex = new(
         @"^\s*at\s+(?<func>[^\s(]+)(?:\(.*?\))?(?:\s+in\s+(?<file>.+?):line\s+(?<line>\d+))",
-        RegexOptions.Compiled | RegexOptions.Multiline);
+        RegexOptions.Compiled | RegexOptions.Multiline, RegexTimeout);
 
     private static readonly Regex PythonStackRegex = new(
         @"^\s*File\s+""(?<file>[^""]+)"",\s+line\s+(?<line>\d+)(?:,\s+in\s+(?<func>[^\r\n]+))?",
-        RegexOptions.Compiled | RegexOptions.Multiline);
+        RegexOptions.Compiled | RegexOptions.Multiline, RegexTimeout);
 
     private static readonly Regex NodeStackRegex = new(
         @"^\s*at\s+(?:(?<func>[^\s(]+)\s+\()?(?<file>(?:[a-zA-Z]:)?[^():\r\n]+):(?<line>\d+)(?::\d+)?\)?",
-        RegexOptions.Compiled | RegexOptions.Multiline);
+        RegexOptions.Compiled | RegexOptions.Multiline, RegexTimeout);
 
     public static (string Command, List<string> Arguments, string WorkingDirectory) ResolveTargetCommand(
         string targetFile,
@@ -58,47 +60,54 @@ public static class DebugProcessRunner
         if (string.IsNullOrWhiteSpace(output))
             return frames;
 
-        // 1. .NET Stack Trace
-        var dotNetMatches = DotNetStackRegex.Matches(output);
-        foreach (Match m in dotNetMatches)
+        try
         {
-            var func = m.Groups["func"].Value.Trim();
-            var file = m.Groups["file"].Value.Trim();
-            if (int.TryParse(m.Groups["line"].Value, out int line))
+            // 1. .NET Stack Trace
+            var dotNetMatches = DotNetStackRegex.Matches(output);
+            foreach (Match m in dotNetMatches)
             {
-                frames.Add(new CallStackFrame(func, file, line));
-            }
-        }
-
-        // 2. Python Traceback
-        var pyMatches = PythonStackRegex.Matches(output);
-        foreach (Match m in pyMatches)
-        {
-            var file = m.Groups["file"].Value.Trim();
-            var func = m.Groups["func"].Success && !string.IsNullOrWhiteSpace(m.Groups["func"].Value)
-                ? m.Groups["func"].Value.Trim()
-                : "<module>";
-            if (int.TryParse(m.Groups["line"].Value, out int line))
-            {
-                frames.Add(new CallStackFrame(func, file, line));
-            }
-        }
-
-        // 3. Node.js Stack Trace
-        if (frames.Count == 0)
-        {
-            var nodeMatches = NodeStackRegex.Matches(output);
-            foreach (Match m in nodeMatches)
-            {
+                var func = m.Groups["func"].Value.Trim();
                 var file = m.Groups["file"].Value.Trim();
-                var func = m.Groups["func"].Success && !string.IsNullOrWhiteSpace(m.Groups["func"].Value)
-                    ? m.Groups["func"].Value.Trim()
-                    : "anonymous";
                 if (int.TryParse(m.Groups["line"].Value, out int line))
                 {
                     frames.Add(new CallStackFrame(func, file, line));
                 }
             }
+
+            // 2. Python Traceback
+            var pyMatches = PythonStackRegex.Matches(output);
+            foreach (Match m in pyMatches)
+            {
+                var file = m.Groups["file"].Value.Trim();
+                var func = m.Groups["func"].Success && !string.IsNullOrWhiteSpace(m.Groups["func"].Value)
+                    ? m.Groups["func"].Value.Trim()
+                    : "<module>";
+                if (int.TryParse(m.Groups["line"].Value, out int line))
+                {
+                    frames.Add(new CallStackFrame(func, file, line));
+                }
+            }
+
+            // 3. Node.js Stack Trace
+            if (frames.Count == 0)
+            {
+                var nodeMatches = NodeStackRegex.Matches(output);
+                foreach (Match m in nodeMatches)
+                {
+                    var file = m.Groups["file"].Value.Trim();
+                    var func = m.Groups["func"].Success && !string.IsNullOrWhiteSpace(m.Groups["func"].Value)
+                        ? m.Groups["func"].Value.Trim()
+                        : "anonymous";
+                    if (int.TryParse(m.Groups["line"].Value, out int line))
+                    {
+                        frames.Add(new CallStackFrame(func, file, line));
+                    }
+                }
+            }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // Return partially parsed frames safely if pathological output causes regex timeout
         }
 
         return frames;

@@ -42,6 +42,12 @@ public partial class ColorPickerToolViewModel : Tool
     [ObservableProperty]
     private string _colorPreviewHex = "#FF38BDF8";
 
+    [ObservableProperty]
+    private string _customColorInput = "#38BDF8";
+
+    [ObservableProperty]
+    private string _parseFeedback = string.Empty;
+
     public ObservableCollection<ColorPaletteSwatch> Swatches { get; } = new();
 
     public ColorPickerToolViewModel()
@@ -94,6 +100,22 @@ public partial class ColorPickerToolViewModel : Tool
     }
 
     [RelayCommand]
+    public void ApplyColorInput()
+    {
+        if (ColorValue.TryParse(CustomColorInput, out var parsed))
+        {
+            if (_model == null) _model = new ColorPickerViewModel();
+            _model.SetHex(parsed.Hex8);
+            SyncFromModel();
+            ParseFeedback = $"Applied {Hex6}";
+        }
+        else
+        {
+            ParseFeedback = "Invalid format (use #RRGGBB, #AARRGGBB, or rgb(r,g,b))";
+        }
+    }
+
+    [RelayCommand]
     public void SelectSwatch(ColorPaletteSwatch? swatch)
     {
         if (swatch == null) return;
@@ -127,6 +149,7 @@ public partial class ColorPickerToolViewModel : Tool
         Hex8 = _model.Hex8;
         RgbText = _model.RgbText;
         HslText = _model.HslText;
+        CustomColorInput = _model.Hex6;
         ColorPreviewHex = $"#{Alpha:X2}{Red:X2}{Green:X2}{Blue:X2}";
 
         Swatches.Clear();

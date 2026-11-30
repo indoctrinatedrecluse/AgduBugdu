@@ -1,62 +1,100 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:AgduBugdu.App.ViewModels.Tools"
+             xmlns:views="using:AgduBugdu.App.Views.Tools"
              xmlns:ai="using:AgduBugdu.Core.Ai"
+             xmlns:helpers="using:AgduBugdu.App.Helpers"
              x:Class="AgduBugdu.App.Views.Tools.AiChatToolView"
              x:DataType="vm:AiChatToolViewModel">
 
-    <Grid RowDefinitions="Auto,Auto,*,Auto" Background="#18181B">
-        <!-- Header & Quick Provider Switcher -->
-        <Border Grid.Row="0" Background="#252526" BorderBrush="#333333" BorderThickness="0,0,0,1" Padding="10,8">
-            <StackPanel Spacing="6">
+    <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" Background="#141418">
+        <!-- Header, Provider & Operation Mode Controls -->
+        <Border Grid.Row="0" Background="#1F1F24" BorderBrush="#2E2E36" BorderThickness="0,0,0,1" Padding="10,8">
+            <StackPanel Spacing="7">
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel Grid.Column="0" Spacing="1">
-                        <TextBlock Text="🤖 AI Coding Assistant" FontSize="12" FontWeight="Bold" Foreground="#E2E8F0" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="🤖 AI Coding Assistant" FontSize="12" FontWeight="Bold" Foreground="#F4F4F5" />
+                            <Border Background="#272730" CornerRadius="3" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding WorkspaceScopeLabel}" FontSize="9.5" Foreground="#94A3B8" />
+                            </Border>
+                        </StackPanel>
                         <TextBlock Text="{Binding ProviderSummary}" FontSize="10.5" Foreground="#A78BFA" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
+
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                        <Button Content="+ New"
+                                ToolTip.Tip="Archive current chat and start a fresh conversation"
+                                Command="{Binding StartNewChatCommand}"
+                                Background="#312E81" Foreground="#E0E7FF"
+                                Padding="7,3" CornerRadius="4" FontSize="10.5" FontWeight="SemiBold" />
+                        <Button Content="🕘 History"
+                                ToolTip.Tip="Browse &amp; open archived workspace chats"
+                                Command="{Binding ToggleHistoryDrawerCommand}"
+                                Background="#27272E" Foreground="#E2E8F0"
+                                Padding="7,3" CornerRadius="4" FontSize="10.5" />
                         <Button Content="↻"
                                 ToolTip.Tip="Reload Antigravity CLI"
                                 IsVisible="{Binding IsAntigravityMode}"
                                 Command="{Binding ReloadAntigravityCommand}"
-                                Background="#2D2D30" Foreground="#A7F3D0"
-                                Padding="6,3" CornerRadius="4" FontSize="11.5" />
-                        <Button Content="⚡ Compact"
-                                ToolTip.Tip="Summarize &amp; compact older chat context"
+                                Background="#27272E" Foreground="#6EE7B7"
+                                Padding="6,3" CornerRadius="4" FontSize="11" />
+                        <Button Content="⚡"
+                                ToolTip.Tip="Summarize &amp; compact older context"
                                 IsVisible="{Binding ShowByokFooterControls}"
                                 Command="{Binding CompactHistoryCommand}"
-                                Background="#2D2D30" Foreground="#CBD5E1"
-                                Padding="6,3" CornerRadius="4" FontSize="10.5" />
+                                Background="#27272E" Foreground="#CBD5E1"
+                                Padding="6,3" CornerRadius="4" FontSize="11" />
                         <Button Content="⚙️"
-                                ToolTip.Tip="Configure AI Providers &amp; Keys"
+                                ToolTip.Tip="Configure AI Providers, Keys &amp; Modes"
                                 Command="{Binding OpenSettingsCommand}"
-                                Background="#2D2D30" Foreground="#E2E8F0"
+                                Background="#27272E" Foreground="#E2E8F0"
                                 Padding="6,3" CornerRadius="4" FontSize="11" />
                         <Button Content="🗑️"
-                                ToolTip.Tip="Clear Conversation"
+                                ToolTip.Tip="Archive &amp; Clear Chat"
                                 Command="{Binding ClearHistoryCommand}"
-                                Background="#2D2D30" Foreground="#E2E8F0"
+                                Background="#27272E" Foreground="#FCA5A5"
                                 Padding="6,3" CornerRadius="4" FontSize="11" />
                     </StackPanel>
                 </Grid>
 
-                <ComboBox ItemsSource="{Binding Providers}"
-                          SelectedItem="{Binding SelectedProviderPreset, Mode=TwoWay}"
-                          HorizontalAlignment="Stretch"
-                          FontSize="11"
-                          Background="#1B1B1F"
-                          Foreground="#E2E8F0"
-                          BorderBrush="#3F3F46">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="ai:AiProviderPreset">
-                            <TextBlock Text="{Binding DisplayName}" FontSize="11" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
+                <!-- Provider + Operation Mode Bar -->
+                <Grid ColumnDefinitions="*,6,Auto">
+                    <ComboBox Grid.Column="0"
+                              ItemsSource="{Binding Providers}"
+                              SelectedItem="{Binding SelectedProviderPreset, Mode=TwoWay}"
+                              HorizontalAlignment="Stretch"
+                              FontSize="11"
+                              Background="#18181D"
+                              Foreground="#E2E8F0"
+                              BorderBrush="#3F3F46">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="ai:AiProviderPreset">
+                                <TextBlock Text="{Binding DisplayName}" FontSize="11" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <ComboBox Grid.Column="2"
+                              ItemsSource="{Binding OperationModes}"
+                              SelectedItem="{Binding SelectedOperationModeOption, Mode=TwoWay}"
+                              ToolTip.Tip="{Binding SelectedOperationModeOption.Description}"
+                              MinWidth="150"
+                              FontSize="10.5"
+                              Background="#18181D"
+                              Foreground="#E2E8F0"
+                              BorderBrush="#3F3F46">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="ai:AiOperationModeOption">
+                                <TextBlock Text="{Binding Label}" FontSize="10.5" ToolTip.Tip="{Binding Description}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </Grid>
             </StackPanel>
         </Border>
 
-        <!-- Status Banner / Antigravity Missing CLI Setup Card -->
+        <!-- Banners: Status Banner, Workspace History Drawer & Antigravity CLI Setup Card -->
         <StackPanel Grid.Row="1">
             <Border IsVisible="{Binding HasStatusBanner}"
                     Background="#1E1B4B"
@@ -66,6 +104,66 @@
                 <TextBlock Text="{Binding StatusBannerText}" FontSize="11" Foreground="#C7D2FE" TextWrapping="Wrap" />
             </Border>
 
+            <!-- Workspace-Scoped Chat History Drawer -->
+            <Border IsVisible="{Binding IsHistoryDrawerOpen}"
+                    Background="#1B1B22"
+                    BorderBrush="#3B3B48"
+                    BorderThickness="0,0,0,1"
+                    Padding="10,8">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding WorkspaceScopeLabel, StringFormat='Archived Chats — {0}'}"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="#C4B5FD"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1"
+                                Content="Close"
+                                Command="{Binding ToggleHistoryDrawerCommand}"
+                                Background="#27272E" Foreground="#CBD5E1"
+                                Padding="8,2" CornerRadius="3" FontSize="10" />
+                    </Grid>
+
+                    <TextBlock IsVisible="{Binding !HasArchivedSessions}"
+                               Text="{Binding HistoryEmptyText}"
+                               FontSize="10.5"
+                               Foreground="#94A3B8"
+                               TextWrapping="Wrap" />
+
+                    <ScrollViewer MaxHeight="190" IsVisible="{Binding HasArchivedSessions}">
+                        <ItemsControl ItemsSource="{Binding ArchivedSessions}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="ai:AiChatSessionSummary">
+                                    <Border Background="#23232B" BorderBrush="#32323E" BorderThickness="1" CornerRadius="4" Padding="8,6" Margin="0,0,0,4">
+                                        <Grid ColumnDefinitions="*,Auto,Auto">
+                                            <StackPanel Grid.Column="0" Spacing="2">
+                                                <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold" Foreground="#F4F4F5" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="9.5" Foreground="#94A3B8" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1"
+                                                    Content="Open"
+                                                    Command="{Binding $parent[views:AiChatToolView].((vm:AiChatToolViewModel)DataContext).OpenArchivedSessionCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="#4C1D95" Foreground="#EDE9FE"
+                                                    Padding="8,2" CornerRadius="3" FontSize="10" Margin="6,0,4,0" VerticalAlignment="Center" />
+                                            <Button Grid.Column="2"
+                                                    Content="✕"
+                                                    ToolTip.Tip="Delete archived session"
+                                                    Command="{Binding $parent[views:AiChatToolView].((vm:AiChatToolViewModel)DataContext).DeleteArchivedSessionCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="#3F1D24" Foreground="#FCA5A5"
+                                                    Padding="6,2" CornerRadius="3" FontSize="10" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+
+            <!-- Antigravity CLI Setup Card -->
             <Border IsVisible="{Binding ShowAntigravitySetupCard}"
                     Background="#23192D"
                     BorderBrush="#7C3AED"
@@ -139,40 +237,56 @@
             </Border>
         </StackPanel>
 
-        <!-- Chat History -->
-        <ScrollViewer Grid.Row="2" Padding="10">
+        <!-- Chat Messages Viewport with Rich Markdown Blocks -->
+        <ScrollViewer x:Name="MessagesScrollViewer" Grid.Row="2" Padding="10" VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding Messages}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="ai:AiChatMessage">
-                        <Border Background="{Binding BubbleBackground}" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
-                            <StackPanel Spacing="5">
+                        <Border Background="{Binding BubbleBackground}"
+                                BorderBrush="{Binding BubbleBorder}"
+                                BorderThickness="1"
+                                CornerRadius="7"
+                                Padding="10,8"
+                                Margin="0,0,0,9">
+                            <StackPanel Spacing="6">
+                                <!-- Bubble Header -->
                                 <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Grid.Column="0" Text="{Binding RoleLabel}" FontSize="10.5" FontWeight="Bold" Foreground="#C4B5FD" />
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" IsVisible="{Binding IsAssistant}">
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding RoleLabel}" FontSize="10.5" FontWeight="Bold" Foreground="#C4B5FD" />
+                                        <Border IsVisible="{Binding HasModelBadge}" Background="#18181D" CornerRadius="3" Padding="5,1">
+                                            <TextBlock Text="{Binding ModelBadge}" FontSize="9.5" Foreground="#94A3B8" />
+                                        </Border>
+                                        <TextBlock Text="{Binding TimestampText}" FontSize="9.5" Foreground="#71717A" VerticalAlignment="Center" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                         <Button Content="Copy"
-                                                Command="{Binding $parent[ItemsControl].((vm:AiChatToolViewModel)DataContext).CopyReplyCommand}"
+                                                Command="{Binding $parent[views:AiChatToolView].((vm:AiChatToolViewModel)DataContext).CopyReplyCommand}"
                                                 CommandParameter="{Binding}"
-                                                Background="#3F3F46" Foreground="#F4F4F5"
-                                                Padding="6,1" CornerRadius="3" FontSize="10" />
+                                                Background="#303039" Foreground="#E4E4E7"
+                                                Padding="6,1" CornerRadius="3" FontSize="9.5" />
                                         <Button Content="📋 Insert Code"
-                                                Command="{Binding $parent[ItemsControl].((vm:AiChatToolViewModel)DataContext).InsertCodeReplyCommand}"
+                                                IsVisible="{Binding IsAssistant}"
+                                                Command="{Binding $parent[views:AiChatToolView].((vm:AiChatToolViewModel)DataContext).InsertCodeReplyCommand}"
                                                 CommandParameter="{Binding}"
-                                                Background="#3F3F46" Foreground="#F4F4F5"
-                                                Padding="6,1" CornerRadius="3" FontSize="10" />
+                                                Background="#303039" Foreground="#E4E4E7"
+                                                Padding="6,1" CornerRadius="3" FontSize="9.5" />
                                     </StackPanel>
                                 </Grid>
 
-                                <!-- Tool Execution Pill -->
+                                <!-- Live Tool Execution Pill -->
                                 <Border IsVisible="{Binding HasToolActivity}"
-                                        Background="#1E293B"
+                                        Background="#0F172A"
+                                        BorderBrush="#1E3A8A"
+                                        BorderThickness="1"
                                         CornerRadius="4"
-                                        Padding="6,3">
+                                        Padding="7,4">
                                     <TextBlock Text="{Binding ToolActivity}" FontSize="10" Foreground="#38BDF8" FontFamily="Consolas, monospace" TextWrapping="Wrap" />
                                 </Border>
 
                                 <!-- Model Reasoning / Thoughts -->
                                 <Expander IsVisible="{Binding HasThoughts}"
-                                          Header="Reasoning"
+                                          Header="💭 Reasoning"
                                           FontSize="10.5"
                                           Foreground="#A1A1AA"
                                           Padding="0"
@@ -184,10 +298,112 @@
                                                          Margin="4,4,0,0" />
                                 </Expander>
 
-                                <SelectableTextBlock Text="{Binding Content}"
+                                <!-- User Messages (Clean Monolithic Text) -->
+                                <SelectableTextBlock IsVisible="{Binding IsUser}"
+                                                     Text="{Binding Content}"
                                                      FontSize="12"
-                                                     Foreground="#F4F4F5"
+                                                     Foreground="#F8FAFC"
+                                                     LineHeight="18"
                                                      TextWrapping="Wrap" />
+
+                                <!-- Assistant Messages (Rich Structured Markdown Blocks) -->
+                                <ItemsControl IsVisible="{Binding IsAssistant}" ItemsSource="{Binding RenderedBlocks}">
+                                    <ItemsControl.DataTemplates>
+                                        <DataTemplate DataType="ai:AiMarkdownHeadingBlock">
+                                            <SelectableTextBlock helpers:AiMarkdownTextHelper.MarkdownText="{Binding Text}"
+                                                                 FontSize="{Binding FontSize}"
+                                                                 FontWeight="Bold"
+                                                                 Foreground="#E9D5FF"
+                                                                 Margin="0,4,0,3"
+                                                                 TextWrapping="Wrap" />
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ai:AiMarkdownParagraphBlock">
+                                            <SelectableTextBlock helpers:AiMarkdownTextHelper.MarkdownText="{Binding Text}"
+                                                                 FontSize="12"
+                                                                 Foreground="#F4F4F5"
+                                                                 LineHeight="18"
+                                                                 Margin="0,1,0,4"
+                                                                 TextWrapping="Wrap" />
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ai:AiMarkdownCodeBlock">
+                                            <Border Background="#111116"
+                                                    BorderBrush="#2E2E3A"
+                                                    BorderThickness="1"
+                                                    CornerRadius="5"
+                                                    Margin="0,3,0,5">
+                                                <StackPanel>
+                                                    <Border Background="#191922" BorderBrush="#2E2E3A" BorderThickness="0,0,0,1" Padding="8,4" CornerRadius="5,5,0,0">
+                                                        <Grid ColumnDefinitions="*,Auto">
+                                                            <TextBlock Grid.Column="0" Text="{Binding LanguageLabel}" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                                                <Button Content="Copy"
+                                                                        Command="{Binding $parent[views:AiChatToolView].((vm:AiChatToolViewModel)DataContext).CopyCodeBlockCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Background="#272730" Foreground="#E4E4E7"
+                                                                        Padding="6,1" CornerRadius="3" FontSize="9.5" />
+                                                                <Button Content="Insert"
+                                                                        Command="{Binding $parent[views:AiChatToolView].((vm:AiChatToolViewModel)DataContext).InsertCodeBlockCommand}"
+                                                                        CommandParameter="{Binding}"
+                                                                        Background="#312E81" Foreground="#E0E7FF"
+                                                                        Padding="6,1" CornerRadius="3" FontSize="9.5" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Border>
+                                                    <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                                                        <SelectableTextBlock Text="{Binding Code}"
+                                                                             FontFamily="Cascadia Code, Consolas, Courier New, monospace"
+                                                                             FontSize="11.5"
+                                                                             Foreground="#E2E8F0"
+                                                                             Padding="8,7" />
+                                                    </ScrollViewer>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ai:AiMarkdownQuoteBlock">
+                                            <Border BorderBrush="#8B5CF6" BorderThickness="3,0,0,0" Background="#1A1924" Padding="8,4" Margin="0,2,0,4" CornerRadius="0,3,3,0">
+                                                <SelectableTextBlock helpers:AiMarkdownTextHelper.MarkdownText="{Binding Text}"
+                                                                     FontStyle="Italic"
+                                                                     FontSize="11.5"
+                                                                     Foreground="#CBD5E1"
+                                                                     TextWrapping="Wrap" />
+                                            </Border>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ai:AiMarkdownListBlock">
+                                            <Grid ColumnDefinitions="Auto,*" Margin="4,1,0,3">
+                                                <TextBlock Grid.Column="0" Text="{Binding Bullet}" Foreground="#38BDF8" FontWeight="Bold" Margin="0,0,6,0" FontSize="11.5" />
+                                                <SelectableTextBlock Grid.Column="1"
+                                                                     helpers:AiMarkdownTextHelper.MarkdownText="{Binding Text}"
+                                                                     FontSize="12"
+                                                                     Foreground="#F4F4F5"
+                                                                     LineHeight="18"
+                                                                     TextWrapping="Wrap" />
+                                            </Grid>
+                                        </DataTemplate>
+
+                                        <DataTemplate DataType="ai:AiMarkdownDividerBlock">
+                                            <Border Height="1" Background="#3F3F46" Margin="0,6,0,6" />
+                                        </DataTemplate>
+                                    </ItemsControl.DataTemplates>
+                                </ItemsControl>
+
+                                <!-- Post-Run Write & Command Summary Card -->
+                                <Border IsVisible="{Binding HasActionSummary}"
+                                        Background="#13221D"
+                                        BorderBrush="#059669"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Padding="8,5"
+                                        Margin="0,2,0,0">
+                                    <SelectableTextBlock Text="{Binding ActionSummaryText}"
+                                                         FontSize="10.5"
+                                                         FontFamily="Cascadia Code, Consolas, monospace"
+                                                         Foreground="#A7F3D0"
+                                                         TextWrapping="Wrap" />
+                                </Border>
                             </StackPanel>
                         </Border>
                     </DataTemplate>
@@ -195,13 +411,51 @@
             </ItemsControl>
         </ScrollViewer>
 
+        <!-- Pending Command / Write Permission Approval Card -->
+        <Border Grid.Row="3"
+                IsVisible="{Binding HasPendingApproval}"
+                Background="#2A1D0D"
+                BorderBrush="#F59E0B"
+                BorderThickness="0,1,0,1"
+                Padding="10,8">
+            <StackPanel Spacing="6">
+                <TextBlock Text="{Binding PendingApprovalRequest.Title, FallbackValue='', StringFormat='⚠️ Approval Required: {0}'}"
+                           FontSize="11.5"
+                           FontWeight="Bold"
+                           Foreground="#FDE68A"
+                           TextWrapping="Wrap" />
+                <Border Background="#181209" CornerRadius="4" Padding="7,5">
+                    <SelectableTextBlock Text="{Binding PendingApprovalRequest.Detail, FallbackValue=''}"
+                                         FontFamily="Cascadia Code, Consolas, monospace"
+                                         FontSize="10.5"
+                                         Foreground="#FED7AA"
+                                         TextWrapping="Wrap" />
+                </Border>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Button Content="✓ Allow Once"
+                            Command="{Binding ApprovePendingToolCommand}"
+                            Background="#059669" Foreground="#FFFFFF"
+                            Padding="10,4" CornerRadius="4" FontSize="11" FontWeight="SemiBold" />
+                    <Button Content="✕ Deny"
+                            Command="{Binding DenyPendingToolCommand}"
+                            Background="#DC2626" Foreground="#FFFFFF"
+                            Padding="10,4" CornerRadius="4" FontSize="11" FontWeight="SemiBold" />
+                    <Button Content="⚡ Allow &amp; Switch to Turbo"
+                            Command="{Binding ApproveAndSwitchToTurboCommand}"
+                            Background="#7C3AED" Foreground="#FFFFFF"
+                            Padding="10,4" CornerRadius="4" FontSize="10.5" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
         <!-- Prompt Input & Context Options -->
-        <Border Grid.Row="3" Background="#1F1F24" BorderBrush="#333333" BorderThickness="0,1,0,0" Padding="10">
+        <Border Grid.Row="4" Background="#1B1B20" BorderBrush="#2E2E36" BorderThickness="0,1,0,0" Padding="10">
             <StackPanel Spacing="7">
                 <Grid ColumnDefinitions="*,Auto">
-                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
-                        <CheckBox IsChecked="{Binding IncludeActiveFile, Mode=TwoWay}" Content="Active File" FontSize="11" Foreground="#CBD5E1" />
-                        <CheckBox IsChecked="{Binding IncludeWorkspaceContext, Mode=TwoWay}" Content="Workspace Tools" FontSize="11" Foreground="#CBD5E1" />
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <CheckBox IsChecked="{Binding IncludeActiveFile, Mode=TwoWay}" Content="Active File" FontSize="10.5" Foreground="#CBD5E1" />
+                        <CheckBox IsChecked="{Binding IncludeWorkspaceContext, Mode=TwoWay}" Content="Tools" FontSize="10.5" Foreground="#CBD5E1" />
+                        <CheckBox IsChecked="{Binding IncludeHistoryContext, Mode=TwoWay}" Content="Memory" FontSize="10.5" Foreground="#CBD5E1" ToolTip.Tip="Include brief conservative context from recent archived workspace chats" />
                     </StackPanel>
                     <TextBlock Grid.Column="1"
                                Text="{Binding TokenBudgetSummary}"
@@ -214,11 +468,11 @@
                     <TextBox Grid.Column="0"
                              x:Name="PromptBox"
                              Text="{Binding PromptInput, Mode=TwoWay}"
-                             Watermark="Ask AI about your code..."
+                             Watermark="Ask AI about your code (Enter to send, Shift+Enter for newline)..."
                              AcceptsReturn="True"
-                             MaxHeight="90"
+                             MaxHeight="95"
                              FontSize="12"
-                             Background="#141417"
+                             Background="#121216"
                              Foreground="#F4F4F5"
                              BorderBrush="#3F3F46" />
                     <StackPanel Grid.Column="1" Margin="6,0,0,0" Spacing="4" VerticalAlignment="Bottom">

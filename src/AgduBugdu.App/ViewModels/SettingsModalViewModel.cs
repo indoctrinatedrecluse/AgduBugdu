@@ -17,6 +17,7 @@ namespace AgduBugdu.App.ViewModels;
 public partial class SettingsModalViewModel : ViewModelBase
 {
     private readonly ISettingsService _settingsService;
+    private readonly Func<IAiService> _aiServiceFactory;
 
     public event EventHandler? SettingsApplied;
     public event EventHandler? KeymapChanged;
@@ -92,21 +93,57 @@ public partial class SettingsModalViewModel : ViewModelBase
     [ObservableProperty] private string _aiModelName = "qwen2.5-coder:7b";
     [ObservableProperty] private string _aiApiKey = string.Empty;
     [ObservableProperty] private string _aiCustomAgyPath = string.Empty;
+    [ObservableProperty] private AiOperationModeOption _selectedAiOperationMode = AiOperationModeCatalog.GetOption(AiOperationMode.Default);
+    [ObservableProperty] private bool _aiIncludeHistoryContext = true;
     [ObservableProperty] private bool _aiEnableGhostText = false;
     [ObservableProperty] private bool _aiEnableWorkspaceTools = true;
     [ObservableProperty] private bool _aiEnableAutoCompaction = true;
     [ObservableProperty] private int _aiMaxContextTokens = 32000;
     [ObservableProperty] private bool _lspEnabled = true;
+    [ObservableProperty] private string? _selectedDiscoveredAiModel;
+    [ObservableProperty] private bool _isTestingAiConnection;
+    [ObservableProperty] private bool _aiConnectionSucceeded;
+    [ObservableProperty] private string _aiConnectionStatusText = string.Empty;
 
     private bool _suppressAiPresetSync;
 
     public IReadOnlyList<AiProviderPreset> AvailableAiProviders => AiProviderCatalog.All;
+    public IReadOnlyList<AiOperationModeOption> AvailableOperationModes => AiOperationModeCatalog.All;
     public ObservableCollection<string> DiscoveredAiModels { get; } = new();
+
+    public bool HasDiscoveredAiModels => DiscoveredAiModels.Count > 0;
+    public bool HasAiConnectionStatus => !string.IsNullOrWhiteSpace(AiConnectionStatusText);
+    public string AiConnectionStatusBg => AiConnectionSucceeded ? "#064E3B" : "#450A0A";
+    public string AiConnectionStatusFg => AiConnectionSucceeded ? "#6EE7B7" : "#FCA5A5";
+    public string TestConnectionButtonText => IsTestingAiConnection ? "Testing..." : "⚡ Test Connection";
 
     public bool ShowAgyPathOption => AiProvider == AiProviderKind.AntigravityAcp;
     public bool ShowByokOptions => AiProvider != AiProviderKind.AntigravityAcp;
     public bool ShowEndpointOption => AiProvider is AiProviderKind.Ollama or AiProviderKind.OpenAi or AiProviderKind.OpenRouter or AiProviderKind.DeepSeek or AiProviderKind.OpenAiCompatible;
     public bool ShowApiKeyOption => AiProvider != AiProviderKind.AntigravityAcp;
+
+    partial void OnSelectedDiscoveredAiModelChanged(string? value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            AiModelName = value;
+        }
+    }
+
+    partial void OnIsTestingAiConnectionChanged(bool value) => OnPropertyChanged(nameof(TestConnectionButtonText));
+
+    partial void OnAiConnectionStatusTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasAiConnectionStatus));
+        OnPropertyChanged(nameof(AiConnectionStatusBg));
+        OnPropertyChanged(nameof(AiConnectionStatusFg));
+    }
+
+    partial void OnAiConnectionSucceededChanged(bool value)
+    {
+        OnPropertyChanged(nameof(AiConnectionStatusBg));
+        OnPropertyChanged(nameof(AiConnectionStatusFg));
+    }
 
     partial void OnSelectedAiPresetChanged(AiProviderPreset value)
     {
@@ -130,6 +167,10 @@ public partial class SettingsModalViewModel : ViewModelBase
 
             if (string.IsNullOrWhiteSpace(AiModelName) || AiModelName == oldPreset.DefaultModel)
                 AiModelName = newPreset.DefaultModel;
+
+            DiscoveredAiModels.Clear();
+            SelectedDiscoveredAiModel = null;
+            AiConnectionStatusText = string.Empty;
         }
 
         OnPropertyChanged(nameof(ShowAgyPathOption));
@@ -160,9 +201,11 @@ public partial class SettingsModalViewModel : ViewModelBase
     [ObservableProperty]
     private string _statusFeedback = string.Empty;
 
-    public SettingsModalViewModel(ISettingsService settingsService)
+    public SettingsModalViewModel(ISettingsService settingsService, Func<IAiService>? aiServiceFactory = null)
     {
         _settingsService = settingsService;
+        _aiServiceFactory = aiServiceFactory ?? (() => new AiService());
+        DiscoveredAiModels.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasDiscoveredAiModels));
         InitializeDefaultCommands();
     }
 
@@ -333,8 +376,10 @@ public partial class SettingsModalViewModel : ViewModelBase
 
         AiEndpointUrl = s.Ai.EndpointUrl;
         AiModelName = s.Ai.ModelName;
-        AiApiKey = s.Ai.ApiKey;
+        AiApiKey = _settingsService.ResolveSecret(s.Ai.ApiKey);
         AiCustomAgyPath = s.Ai.CustomAgyPath;
+        SelectedAiOperationMode = AiOperationModeCatalog.GetOption(s.Ai.OperationMode);
+        AiIncludeHistoryContext = s.Ai.IncludeHistoryContext;
         AiEnableGhostText = s.Ai.EnableGhostText;
         AiEnableWorkspaceTools = s.Ai.EnableWorkspaceTools;
         AiEnableAutoCompaction = s.Ai.EnableAutoCompaction;
@@ -555,6 +600,8 @@ public partial class SettingsModalViewModel : ViewModelBase
                 ModelName = AiModelName,
                 ApiKey = AiApiKey,
                 CustomAgyPath = AiCustomAgyPath,
+                OperationMode = SelectedAiOperationMode.Mode,
+                IncludeHistoryContext = AiIncludeHistoryContext,
                 EnableGhostText = AiEnableGhostText,
                 EnableWorkspaceTools = AiEnableWorkspaceTools,
                 EnableAutoCompaction = AiEnableAutoCompaction,
@@ -627,6 +674,8 @@ public partial class SettingsModalViewModel : ViewModelBase
                 AiModelName = defaults.Ai.ModelName;
                 AiApiKey = defaults.Ai.ApiKey;
                 AiCustomAgyPath = defaults.Ai.CustomAgyPath;
+                SelectedAiOperationMode = AiOperationModeCatalog.GetOption(defaults.Ai.OperationMode);
+                AiIncludeHistoryContext = defaults.Ai.IncludeHistoryContext;
                 AiEnableGhostText = defaults.Ai.EnableGhostText;
                 AiEnableWorkspaceTools = defaults.Ai.EnableWorkspaceTools;
                 AiEnableAutoCompaction = defaults.Ai.EnableAutoCompaction;
@@ -690,33 +739,61 @@ public partial class SettingsModalViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    public async Task FetchAiModelsAsync()
-    {
-        StatusFeedback = $"Querying models from {AiProvider}...";
-        using var aiService = new AiService();
-        var s = new AiSettings
-        {
-            Provider = AiProvider,
-            EndpointUrl = AiEndpointUrl,
-            ModelName = AiModelName,
-            ApiKey = AiApiKey
-        };
+    public Task FetchAiModelsAsync() => TestAiConnectionAsync();
 
-        var (ok, models, err) = await aiService.ListModelsAsync(s);
-        if (ok && models.Count > 0)
+    [RelayCommand]
+    public async Task TestAiConnectionAsync()
+    {
+        if (IsTestingAiConnection) return;
+
+        IsTestingAiConnection = true;
+        AiConnectionSucceeded = false;
+        AiConnectionStatusText = $"Testing connection to {SelectedAiPreset.DisplayName}...";
+        StatusFeedback = AiConnectionStatusText;
+
+        try
         {
+            using var aiService = _aiServiceFactory();
+            var s = new AiSettings
+            {
+                Provider = AiProvider,
+                EndpointUrl = AiEndpointUrl,
+                ModelName = AiModelName,
+                ApiKey = AiApiKey
+            };
+
+            var (ok, models, err) = await aiService.ListModelsAsync(s);
             DiscoveredAiModels.Clear();
-            foreach (var m in models) DiscoveredAiModels.Add(m);
-            AiModelName = models[0];
-            StatusFeedback = $"Found {models.Count} model(s): {string.Join(", ", models.Take(4))}{(models.Count > 4 ? "..." : "")}";
+            SelectedDiscoveredAiModel = null;
+
+            if (ok && models.Count > 0)
+            {
+                foreach (var m in models) DiscoveredAiModels.Add(m);
+
+                // Keep typed model if present, otherwise select the first discovered model
+                string? matching = models.FirstOrDefault(m => string.Equals(m, AiModelName, StringComparison.OrdinalIgnoreCase));
+                SelectedDiscoveredAiModel = matching ?? models[0];
+
+                AiConnectionSucceeded = true;
+                AiConnectionStatusText = $"✓ Connected! Loaded {models.Count} model(s) from {SelectedAiPreset.DisplayName}.";
+                StatusFeedback = AiConnectionStatusText;
+            }
+            else if (ok)
+            {
+                AiConnectionSucceeded = true;
+                AiConnectionStatusText = $"✓ Connected to {SelectedAiPreset.DisplayName}, though no models were returned.";
+                StatusFeedback = AiConnectionStatusText;
+            }
+            else
+            {
+                AiConnectionSucceeded = false;
+                AiConnectionStatusText = $"✕ {err ?? "Connection check failed."}";
+                StatusFeedback = AiConnectionStatusText;
+            }
         }
-        else if (ok)
+        finally
         {
-            StatusFeedback = "Connected, but no models were listed.";
-        }
-        else
-        {
-            StatusFeedback = err ?? "Failed to fetch models.";
+            IsTestingAiConnection = false;
         }
     }
 }

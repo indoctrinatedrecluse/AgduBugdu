@@ -36,7 +36,10 @@
 
                 <!-- Action Controls -->
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Button Content="📂 Open DB..." Command="{Binding OpenDatabaseFileCommand}" FontSize="10.5" Padding="8,3" Background="#2D2D30" Foreground="#E2E8F0" />
                     <Button Content="▶ Run SQL" Command="{Binding RunQueryCommand}" FontWeight="Bold" FontSize="11" Padding="10,3" Background="#0284C7" Foreground="#FFFFFF" />
+                    <Button Content="Copy MD" Command="{Binding CopyMarkdownResultsCommand}" FontSize="10.5" Padding="8,3" Background="#2D2D30" Foreground="#CBD5E1" />
+                    <Button Content="CSV" Command="{Binding ExportCsvResultsCommand}" FontSize="10.5" Padding="8,3" Background="#2D2D30" Foreground="#CBD5E1" ToolTip.Tip="Export query result to CSV document" />
                 </StackPanel>
 
                 <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">

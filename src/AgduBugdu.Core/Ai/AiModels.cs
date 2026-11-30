@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -17,6 +18,86 @@ public enum AiProviderKind
     Anthropic,
     OpenAiCompatible,
     AntigravityAcp
+}
+
+public enum AiOperationMode
+{
+    /// <summary>
+    /// Reads and file writes allowed automatically; shell/terminal commands ask explicit user approval.
+    /// </summary>
+    Default,
+
+    /// <summary>
+    /// Reads allowed; both file writes and shell commands ask explicit user approval.
+    /// </summary>
+    ReadOnly,
+
+    /// <summary>
+    /// YOLO / Turbo mode: reads, writes, and commands are all pre-approved automatically.
+    /// </summary>
+    Turbo
+}
+
+public sealed record AiOperationModeOption(AiOperationMode Mode, string Label, string Description);
+
+public static class AiOperationModeCatalog
+{
+    public static IReadOnlyList<AiOperationModeOption> All { get; } = new[]
+    {
+        new AiOperationModeOption(AiOperationMode.Default, "🛡️ Default (Writes OK, Ask Cmd)", "Reads and file writes run automatically; shell commands ask for approval."),
+        new AiOperationModeOption(AiOperationMode.Turbo, "⚡ Turbo / YOLO (All Pre-Approved)", "Reads, file writes, and shell commands execute automatically without prompting."),
+        new AiOperationModeOption(AiOperationMode.ReadOnly, "🔒 Safe (Read-Only / Ask All)", "Only reads run automatically; writes and commands prompt for confirmation.")
+    };
+
+    public static AiOperationModeOption GetOption(AiOperationMode mode)
+    {
+        foreach (var opt in All)
+        {
+            if (opt.Mode == mode) return opt;
+        }
+        return All[0];
+    }
+}
+
+public enum AiToolKind
+{
+    Read,
+    Write,
+    Command
+}
+
+public sealed class AiRunActionItem
+{
+    public AiToolKind Kind { get; set; }
+    public string Target { get; set; } = string.Empty;
+    public string Detail { get; set; } = string.Empty;
+    public bool Approved { get; set; }
+    public bool Succeeded { get; set; }
+    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+}
+
+public sealed class AiToolApprovalRequest
+{
+    public AiToolKind Kind { get; set; }
+    public string ToolName { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string Detail { get; set; } = string.Empty;
+    public string Source { get; set; } = "AI Tool";
+}
+
+public sealed class AiChatSessionSummary
+{
+    public string SessionId { get; set; } = string.Empty;
+    public string FilePath { get; set; } = string.Empty;
+    public string Title { get; set; } = "Untitled Chat";
+    public string WorkspaceName { get; set; } = string.Empty;
+    public string ProviderBucket { get; set; } = string.Empty;
+    public string ModelName { get; set; } = string.Empty;
+    public int MessageCount { get; set; }
+    public DateTime UpdatedAtUtc { get; set; }
+    public string LastActionSummary { get; set; } = string.Empty;
+    public string DisplayTime => UpdatedAtUtc.ToLocalTime().ToString("MMM d, HH:mm");
+    public string Subtitle => $"{MessageCount} msg{(MessageCount == 1 ? "" : "s")} • {DisplayTime}";
 }
 
 public sealed record AiProviderPreset(
@@ -59,6 +140,8 @@ public sealed class AiSettings
     public string ModelName { get; set; } = "qwen2.5-coder:7b";
     public string ApiKey { get; set; } = string.Empty;
     public string CustomAgyPath { get; set; } = string.Empty;
+    public AiOperationMode OperationMode { get; set; } = AiOperationMode.Default;
+    public bool IncludeHistoryContext { get; set; } = true;
     public bool EnableGhostText { get; set; } = false;
     public bool EnableWorkspaceTools { get; set; } = true;
     public bool EnableAutoCompaction { get; set; } = true;
@@ -73,6 +156,8 @@ public sealed class AiSettings
         ModelName = ModelName,
         ApiKey = ApiKey,
         CustomAgyPath = CustomAgyPath,
+        OperationMode = OperationMode,
+        IncludeHistoryContext = IncludeHistoryContext,
         EnableGhostText = EnableGhostText,
         EnableWorkspaceTools = EnableWorkspaceTools,
         EnableAutoCompaction = EnableAutoCompaction,
@@ -88,17 +173,46 @@ public sealed partial class AiChatMessage : ObservableObject
     [ObservableProperty] private string _content = string.Empty;
     [ObservableProperty] private string _thoughts = string.Empty;
     [ObservableProperty] private string _toolActivity = string.Empty;
+    [ObservableProperty] private string _actionSummaryText = string.Empty;
+    [ObservableProperty] private string _modelBadge = string.Empty;
     [ObservableProperty] private DateTime _timestamp = DateTime.Now;
+
+    public ObservableCollection<AiMarkdownBlock> RenderedBlocks { get; } = new();
 
     public bool IsUser => string.Equals(Role, "user", StringComparison.OrdinalIgnoreCase);
     public bool IsAssistant => string.Equals(Role, "assistant", StringComparison.OrdinalIgnoreCase);
     public bool HasThoughts => !string.IsNullOrWhiteSpace(Thoughts);
     public bool HasToolActivity => !string.IsNullOrWhiteSpace(ToolActivity);
+    public bool HasActionSummary => !string.IsNullOrWhiteSpace(ActionSummaryText);
+    public bool HasModelBadge => !string.IsNullOrWhiteSpace(ModelBadge);
     public string RoleLabel => IsUser ? "You" : "AI Assistant";
-    public string BubbleBackground => IsUser ? "#1E3A8A" : "#27272A";
+    public string TimestampText => Timestamp.ToString("HH:mm");
+    public string BubbleBackground => IsUser ? "#1E293B" : "#232329";
+    public string BubbleBorder => IsUser ? "#3B82F6" : "#3F3F46";
 
+    partial void OnContentChanged(string value) => SyncRenderedBlocks(value);
     partial void OnThoughtsChanged(string value) => OnPropertyChanged(nameof(HasThoughts));
     partial void OnToolActivityChanged(string value) => OnPropertyChanged(nameof(HasToolActivity));
+    partial void OnActionSummaryTextChanged(string value) => OnPropertyChanged(nameof(HasActionSummary));
+    partial void OnModelBadgeChanged(string value) => OnPropertyChanged(nameof(HasModelBadge));
+    partial void OnRoleChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsUser));
+        OnPropertyChanged(nameof(IsAssistant));
+        OnPropertyChanged(nameof(RoleLabel));
+        OnPropertyChanged(nameof(BubbleBackground));
+        OnPropertyChanged(nameof(BubbleBorder));
+    }
+
+    public void SyncRenderedBlocks(string? text = null)
+    {
+        var parsed = AiMarkdownParser.ParseBlocks(text ?? Content);
+        RenderedBlocks.Clear();
+        foreach (var block in parsed)
+        {
+            RenderedBlocks.Add(block);
+        }
+    }
 }
 
 public sealed class AiResponse

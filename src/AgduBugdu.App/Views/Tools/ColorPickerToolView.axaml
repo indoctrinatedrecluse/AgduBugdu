@@ -53,8 +53,21 @@
                             <TextBox Grid.Column="0" Text="{Binding RgbText}" IsReadOnly="True" FontSize="11" FontFamily="Cascadia Code, Consolas, monospace" Height="24" VerticalContentAlignment="Center" Background="#252526" Foreground="#CBD5E1" BorderBrush="#3E3E42" Margin="0,0,4,0" />
                             <Button Grid.Column="1" Content="Insert RGB" Command="{Binding InsertColorCommand}" CommandParameter="rgb" FontSize="10" Padding="8,2" Background="#2D2D30" Foreground="#CBD5E1" />
                         </Grid>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Grid.Column="0" Text="{Binding HslText}" IsReadOnly="True" FontSize="11" FontFamily="Cascadia Code, Consolas, monospace" Height="24" VerticalContentAlignment="Center" Background="#252526" Foreground="#A78BFA" BorderBrush="#3E3E42" Margin="0,0,4,0" />
+                            <Button Grid.Column="1" Content="Insert HSL" Command="{Binding InsertColorCommand}" CommandParameter="hsl" FontSize="10" Padding="8,2" Background="#2D2D30" Foreground="#CBD5E1" />
+                        </Grid>
                     </StackPanel>
                 </Grid>
+
+                <!-- Parse Hex / RGB Input -->
+                <StackPanel Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBox Grid.Column="0" Text="{Binding CustomColorInput, Mode=TwoWay}" Watermark="Parse #RRGGBB or rgb(r,g,b)..." FontSize="11" FontFamily="Cascadia Code, Consolas, monospace" Height="26" VerticalContentAlignment="Center" Background="#141418" Foreground="#E2E8F0" BorderBrush="#3E3E42" Margin="0,0,4,0" />
+                        <Button Grid.Column="1" Content="Parse" Command="{Binding ApplyColorInputCommand}" FontSize="10" Padding="10,3" Background="#4C1D95" Foreground="#EDE9FE" />
+                    </Grid>
+                    <TextBlock Text="{Binding ParseFeedback}" FontSize="9.5" Foreground="#94A3B8" IsVisible="{Binding ParseFeedback, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
 
                 <!-- RGBA Sliders -->
                 <Border Background="#252526" BorderBrush="#3E3E42" BorderThickness="1" CornerRadius="4" Padding="8">

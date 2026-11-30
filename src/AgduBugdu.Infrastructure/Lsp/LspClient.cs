@@ -58,7 +58,7 @@ public sealed class LspClient : ILspClient
 
         if (!string.IsNullOrWhiteSpace(arguments))
         {
-            foreach (var arg in arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            foreach (var arg in CommandLineTokenizer.Tokenize(arguments))
             {
                 psi.ArgumentList.Add(arg);
             }

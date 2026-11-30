@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using Avalonia;
 using Avalonia.Controls;
@@ -1111,9 +1112,9 @@ public partial class EditorDocumentView : UserControl
                     Editor.ScrollToLine(line);
                     Editor.TextArea.Caret.Line = line;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    // Fallback
+                    Trace.TraceWarning($"[EditorDocumentView] ScrollToLine({line}) fallback: {ex.Message}");
                 }
             };
 
@@ -1217,9 +1218,9 @@ public partial class EditorDocumentView : UserControl
                 }
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Fallback gracefully if language grammar is unavailable
+            Trace.TraceInformation($"[EditorDocumentView] TextMate grammar unavailable for '{doc.FilePath}': {ex.Message}");
         }
     }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -74,9 +75,9 @@ public partial class FileSystemItem : ObservableObject
                 Children.Add(item);
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Handle permission/access denied gracefully
+            Trace.TraceWarning($"[FileSystemItem] Cannot enumerate '{FullPath}': {ex.Message}");
             Children.Clear();
         }
         finally

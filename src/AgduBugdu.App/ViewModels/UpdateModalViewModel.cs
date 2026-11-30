@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using AgduBugdu.Core;
+using AgduBugdu.Core.Security;
 using AgduBugdu.Core.Updates;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -244,21 +245,13 @@ public partial class UpdateModalViewModel : ViewModelBase
     [RelayCommand]
     public void OpenReleaseUrl()
     {
-        try
-        {
-            var url = string.IsNullOrEmpty(ReleaseUrl)
-                ? $"https://github.com/{AppVersionInfo.RepositoryOwner}/{AppVersionInfo.RepositoryName}/releases"
-                : ReleaseUrl;
+        var url = string.IsNullOrEmpty(ReleaseUrl)
+            ? $"https://github.com/{AppVersionInfo.RepositoryOwner}/{AppVersionInfo.RepositoryName}/releases"
+            : ReleaseUrl;
 
-            Process.Start(new ProcessStartInfo
-            {
-                FileName = url,
-                UseShellExecute = true
-            });
-        }
-        catch (Exception)
+        if (!UrlSecurityHelper.TryOpenHttpsUrl(url))
         {
-            // Ignore browser opening errors
+            Trace.TraceWarning($"[UpdateModalViewModel] Refused or failed to open release URL: {url}");
         }
 
         IsVisible = false;
@@ -280,9 +273,9 @@ public partial class UpdateModalViewModel : ViewModelBase
                 });
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // Ignore background check errors
+            Trace.TraceInformation($"[UpdateModalViewModel] Background update check failed: {ex.Message}");
         }
     }
 }

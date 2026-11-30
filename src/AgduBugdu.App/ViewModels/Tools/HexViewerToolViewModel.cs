@@ -1,6 +1,8 @@
 using System;
-using System.IO;
+using System.Threading.Tasks;
 using AgduBugdu.Plugin.HexViewer;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dock.Model.Mvvm.Controls;
@@ -32,6 +34,15 @@ public partial class HexViewerToolViewModel : Tool
     [ObservableProperty]
     private string _targetOffsetHex = "0";
 
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private bool _searchIsHex;
+
+    [ObservableProperty]
+    private string _searchResultStatus = string.Empty;
+
     public HexViewerToolViewModel()
     {
         Id = "HexViewer";
@@ -50,6 +61,34 @@ public partial class HexViewerToolViewModel : Tool
     {
         if (_model == null) _model = new HexViewerViewModel();
         _model.LoadFile(path);
+        SyncFromModel();
+    }
+
+    [RelayCommand]
+    public async Task OpenFilePickerAsync()
+    {
+        if (Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop ||
+            desktop.MainWindow?.StorageProvider is not { } storage)
+            return;
+
+        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Open File in Hex Inspector",
+            AllowMultiple = false
+        });
+
+        if (files.Count > 0)
+        {
+            LoadFile(files[0].Path.LocalPath);
+        }
+    }
+
+    [RelayCommand]
+    public void SearchBytes()
+    {
+        if (_model == null || string.IsNullOrWhiteSpace(SearchQuery)) return;
+        _model.Search(SearchQuery.Trim(), SearchIsHex);
+        SearchResultStatus = _model.SearchResultText;
         SyncFromModel();
     }
 

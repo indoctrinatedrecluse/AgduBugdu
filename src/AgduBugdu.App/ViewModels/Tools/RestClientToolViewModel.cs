@@ -1,7 +1,10 @@
 using System;
 using System.Collections.ObjectModel;
+using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using AgduBugdu.Plugin.RestClient;
+using Avalonia.Controls.ApplicationLifetimes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Dock.Model.Mvvm.Controls;
@@ -128,6 +131,81 @@ public partial class RestClientToolViewModel : Tool
     {
         History.Clear();
         _model?.History.Clear();
+    }
+
+    [RelayCommand]
+    public void FormatBody()
+    {
+        if (string.IsNullOrWhiteSpace(BodyText)) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(BodyText);
+            BodyText = JsonSerializer.Serialize(doc.RootElement, new JsonSerializerOptions { WriteIndented = true });
+            ResponseStatus = "Formatted JSON request body.";
+        }
+        catch (JsonException ex)
+        {
+            ResponseStatus = $"Invalid JSON body: {ex.Message}";
+        }
+    }
+
+    public string BuildCurlCommand()
+    {
+        static string ShellEscapeSingle(string input) => input.Replace("'", "'\\''");
+
+        var sb = new StringBuilder();
+        sb.Append($"curl -X {Method.Trim().ToUpperInvariant()} '{ShellEscapeSingle(Url.Trim())}'");
+
+        if (!string.IsNullOrWhiteSpace(HeadersText))
+        {
+            foreach (var rawLine in HeadersText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.Trim();
+                if (!string.IsNullOrEmpty(line) && line.Contains(':'))
+                {
+                    sb.Append($" \\\n  -H '{ShellEscapeSingle(line)}'");
+                }
+            }
+        }
+
+        if (!string.Equals(Method, "GET", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(Method, "HEAD", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(BodyText))
+        {
+            sb.Append($" \\\n  -d '{ShellEscapeSingle(BodyText)}'");
+        }
+
+        if (AllowUntrustedCertificates)
+        {
+            sb.Append(" \\\n  --insecure");
+        }
+
+        return sb.ToString();
+    }
+
+    [RelayCommand]
+    public async Task CopyAsCurlAsync()
+    {
+        string curl = BuildCurlCommand();
+        await CopyToClipboardAsync(curl);
+        ResponseStatus = "Copied request as cURL command.";
+    }
+
+    [RelayCommand]
+    public async Task CopyResponseAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ResponseBody)) return;
+        await CopyToClipboardAsync(ResponseBody);
+        ResponseStatus = "Copied response body to clipboard.";
+    }
+
+    private static async Task CopyToClipboardAsync(string text)
+    {
+        if (Avalonia.Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop &&
+            desktop.MainWindow?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
+        }
     }
 
     private void SyncFromModel()

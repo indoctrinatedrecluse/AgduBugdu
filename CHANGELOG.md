@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## 🚀 [1.7.2] - 2026-11-30
+
+### 🔒 Security & Architecture Hardening
+- **🔐 OS Secret Store (`ISecretStore` / `OsSecretStore`)**: Protected BYOK AI API keys using Windows DPAPI (`ProtectedData`), macOS Keychain (`security -i` stdin), and Linux `secret-tool` / `0600` AES-256-GCM fallback. `settings.json` now stores only a `keyring:` reference and automatically migrates legacy plaintext keys on startup.
+- **🛡️ Process & ReDoS Hardening**: Converted `CodeLensController` test execution to `ProcessStartInfo.ArgumentList` with strict filter allowlist validation; enforced `TimeSpan` timeouts across `CodeLensEngine`, `CodeSymbolParser`, `CodeFoldingEngine`, `GitService`, and plugin regex engines; restricted external URL launches (`UrlSecurityHelper`) and update downloads to `https://` with sanitized filenames and `ArgumentList`.
+- **🧱 Modular Architecture & Build Hygiene**: Extracted `WorkspaceController`, `SessionController`, `CodeLensController`, and `SettingsController` from `MainViewModel`; split `ToolViewModels.cs` into 8 dedicated tool ViewModel files; added `CommandLineTokenizer` for quoted LSP server paths; introduced connection-pooled `SharedHttpClients`; surfaced `SettingsService.PersistenceErrorOccurred` to Output/Status; updated patch dependencies and enabled `<TreatWarningsAsErrors>true</TreatWarningsAsErrors>` solution-wide (0 warnings).
+
+### 🤖 Industry-Grade AI Assistant, Antigravity ACP & BYOK Test Connection
+- **🗂️ Workspace-Isolated Persistent History**: Saves chats per workspace and provider/model bucket under `%LOCALAPPDATA%\.AgduBugdu\<workspace_name>\Antigravity\` (and `<Provider>_<Model>` for BYOK/Ollama), auto-restores the latest chat when opening a workspace, adds **+ New Chat** (auto-archiving previous sessions) and an inline **History** drawer, enforces half-max length truncation on oversized chats, and injects optional conservative cross-session context.
+- **🛡️ Operation Modes & Interactive Approvals**: Added **Default** (reads & writes auto-allowed; commands prompt), **Turbo / YOLO** (all actions pre-approved), and **Safe / Read-Only** (writes & commands prompt) across both `AntigravityAcpClient` and workspace-jailed `WorkspaceAiTools` (`write_workspace_file`, `edit_workspace_file`, `run_workspace_command`).
+- **📝 Rich Markdown Rendering & Run Summaries**: Added incremental `AiMarkdownParser` + inline styling (`**bold**`, `*italic*`, `inline code`, fenced code blocks with per-block Copy/Insert buttons) and a post-run **Writes & Commands Summary** card powered by `AiActionTracker`.
+- **⚡ Live BYOK Test Connection & Model Dropdown**: Added **Test Connection** in **Settings -> AI & LSP** (now validating live API keys & endpoints for Gemini, Anthropic, OpenAI, OpenRouter, DeepSeek, Ollama, and Custom endpoints) and dynamically populates discovered models into a quick-pick dropdown.
+
+### 🧩 Extension Tool Enhancements
+- **✅ TODO Explorer**: Added live text filter, `ALL`/`TODO`/`FIXME`/`NOTE` tag filter pills, Markdown export, and auto-refresh on file save.
+- **🌐 REST Client**: Added JSON request body formatter, safe single-quoted `Copy cURL` generator, and `Copy Resp` action.
+- **🗄️ SQLite Explorer**: Added native **Open DB...** file picker, **Copy MD**, and RFC-escaped CSV export.
+- **🔢 Hex Inspector & 🎨 Color Picker**: Added file picker + ASCII/Hex byte search to Hex Inspector, and bidirectional Hex/RGB input parsing + `Insert HSL` to Color Picker.
+
+---
+
 ## 🚀 [1.7.1] - 2026-11-29
 
 ### 🤖 Upgraded AI Assistant Engine & Providers

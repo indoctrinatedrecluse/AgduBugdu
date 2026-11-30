@@ -1,25 +1,45 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using AgduBugdu.Core.Ai;
+using AgduBugdu.Core.Security;
 using AgduBugdu.Core.Settings;
+using AgduBugdu.Infrastructure.Security;
 
 namespace AgduBugdu.Infrastructure.Settings;
 
 public class SettingsService : ISettingsService
 {
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
     private readonly string _settingsFilePath;
+    private readonly ISecretStore _secretStore;
     private readonly object _lock = new();
     private AppSettings _currentSettings;
 
     public event EventHandler<AppSettings>? SettingsChanged;
+    public event EventHandler<string>? PersistenceErrorOccurred;
 
     public AppSettings CurrentSettings => _currentSettings;
 
-    public SettingsService(string? customFilePath = null)
+    public SettingsService(string? customFilePath = null, ISecretStore? secretStore = null)
     {
         if (!string.IsNullOrEmpty(customFilePath))
         {
             _settingsFilePath = customFilePath;
+            string parentDir = Path.GetDirectoryName(customFilePath) ?? Path.GetTempPath();
+            string isolatedSecretsDir = Path.Combine(parentDir, $".secrets_{Path.GetFileNameWithoutExtension(customFilePath)}");
+            _secretStore = secretStore ?? new OsSecretStore(isolatedSecretsDir, allowOsCliStores: false);
         }
         else
         {
@@ -27,6 +47,7 @@ public class SettingsService : ISettingsService
             string folder = Path.Combine(appData, "AgduBugdu");
             Directory.CreateDirectory(folder);
             _settingsFilePath = Path.Combine(folder, "settings.json");
+            _secretStore = secretStore ?? new OsSecretStore();
         }
 
         _currentSettings = LoadSettings();
@@ -45,21 +66,34 @@ public class SettingsService : ISettingsService
                 }
 
                 string json = File.ReadAllText(_settingsFilePath);
-                var loaded = JsonSerializer.Deserialize<AppSettings>(json, new JsonSerializerOptions
-                {
-                    PropertyNameCaseInsensitive = true
-                });
+                var loaded = JsonSerializer.Deserialize<AppSettings>(json, ReadOptions);
 
                 if (loaded != null)
                 {
                     SanitizeSettings(loaded);
+
+                    // Migrate legacy plaintext API key from JSON into the OS secret store
+                    if (!string.IsNullOrWhiteSpace(loaded.Ai.ApiKey) &&
+                        !SecretReferenceHelper.IsSecretReference(loaded.Ai.ApiKey))
+                    {
+                        if (_secretStore.SetSecret(SecretReferenceHelper.AiApiKeyReference, loaded.Ai.ApiKey))
+                        {
+                            loaded.Ai.ApiKey = SecretReferenceHelper.AiApiKeyReference;
+                            TryWriteSettingsFile(loaded);
+                        }
+                        else
+                        {
+                            ReportError($"Failed to migrate plaintext API key to OS secret store while loading '{_settingsFilePath}'.");
+                        }
+                    }
+
                     _currentSettings = loaded;
                     return _currentSettings;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Fall back to default on error
+                ReportError($"Failed to load settings from '{_settingsFilePath}': {ex.Message}");
             }
 
             _currentSettings = new AppSettings();
@@ -73,31 +107,36 @@ public class SettingsService : ISettingsService
         {
             try
             {
-                if (settings != null)
+                var candidate = (settings ?? _currentSettings).Clone();
+                SanitizeSettings(candidate);
+                candidate.LastModifiedUtc = DateTime.UtcNow;
+
+                // Protect API key in OS secret store and persist only the keyring reference in JSON
+                if (string.IsNullOrWhiteSpace(candidate.Ai.ApiKey))
                 {
-                    SanitizeSettings(settings);
-                    _currentSettings = settings;
+                    _secretStore.DeleteSecret(SecretReferenceHelper.AiApiKeyReference);
+                    candidate.Ai.ApiKey = string.Empty;
+                }
+                else if (!SecretReferenceHelper.IsSecretReference(candidate.Ai.ApiKey))
+                {
+                    if (_secretStore.SetSecret(SecretReferenceHelper.AiApiKeyReference, candidate.Ai.ApiKey))
+                    {
+                        candidate.Ai.ApiKey = SecretReferenceHelper.AiApiKeyReference;
+                    }
+                    else
+                    {
+                        // Never persist plaintext API keys to settings.json on store failure
+                        candidate.Ai.ApiKey = string.Empty;
+                        ReportError("Failed to store AI API key in OS secret store; key was omitted from settings.json.");
+                    }
                 }
 
-                _currentSettings.LastModifiedUtc = DateTime.UtcNow;
-
-                var dir = Path.GetDirectoryName(_settingsFilePath);
-                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                string json = JsonSerializer.Serialize(_currentSettings, new JsonSerializerOptions
-                {
-                    WriteIndented = true,
-                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-                });
-
-                File.WriteAllText(_settingsFilePath, json);
+                _currentSettings = candidate;
+                WriteSettingsFile(_currentSettings);
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // Silently swallow or log
+                ReportError($"Failed to save settings to '{_settingsFilePath}': {ex.Message}");
             }
         }
 
@@ -108,6 +147,49 @@ public class SettingsService : ISettingsService
     {
         var defaults = new AppSettings();
         SaveSettings(defaults);
+    }
+
+    public AiSettings GetResolvedAiSettings()
+    {
+        lock (_lock)
+        {
+            var resolved = _currentSettings.Ai.Clone();
+            resolved.ApiKey = ResolveSecret(resolved.ApiKey);
+            return resolved;
+        }
+    }
+
+    public string ResolveSecret(string? valueOrReference)
+        => SecretReferenceHelper.ResolveIfReference(_secretStore, valueOrReference);
+
+    private void WriteSettingsFile(AppSettings settings)
+    {
+        var dir = Path.GetDirectoryName(_settingsFilePath);
+        if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        string json = JsonSerializer.Serialize(settings, WriteOptions);
+        File.WriteAllText(_settingsFilePath, json);
+    }
+
+    private void TryWriteSettingsFile(AppSettings settings)
+    {
+        try
+        {
+            WriteSettingsFile(settings);
+        }
+        catch (Exception ex)
+        {
+            ReportError($"Failed to rewrite migrated settings file '{_settingsFilePath}': {ex.Message}");
+        }
+    }
+
+    private void ReportError(string message)
+    {
+        Trace.TraceError($"[SettingsService] {message}");
+        PersistenceErrorOccurred?.Invoke(this, message);
     }
 
     private static void SanitizeSettings(AppSettings settings)

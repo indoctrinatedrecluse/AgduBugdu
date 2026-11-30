@@ -6,43 +6,45 @@
              x:DataType="vm:TodoToolViewModel">
 
     <Grid RowDefinitions="Auto,*">
-        <!-- Header -->
+        <!-- Header & Search/Filter Toolbar -->
         <Border Grid.Row="0"
-                Padding="12,6"
+                Padding="10,6"
                 Background="#252526"
                 BorderBrush="#333333"
                 BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="TODO &amp; TASKS"
-                               FontSize="11"
-                               FontWeight="Bold"
-                               Foreground="#888888"
-                               VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding StatusSummary}"
-                               FontSize="11"
-                               Foreground="#AAAAAA"
-                               VerticalAlignment="Center" />
-                </StackPanel>
+            <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="TODO &amp; TASKS"
+                                   FontSize="11"
+                                   FontWeight="Bold"
+                                   Foreground="#888888"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding StatusSummary}"
+                                   FontSize="11"
+                                   Foreground="#AAAAAA"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                    <Button Content="Refresh"
-                            FontSize="10"
-                            Padding="6,2"
-                            Background="#333333"
-                            Foreground="#EEEEEE"
-                            CornerRadius="3"
-                            Command="{Binding RefreshCommand}" />
-                    <Button Content="🗕"
-                            ToolTip.Tip="Minimize bottom panel"
-                            FontSize="10"
-                            Padding="6,2"
-                            Background="#333333"
-                            Foreground="#EEEEEE"
-                            CornerRadius="3"
-                            Command="{Binding MinimizeCommand}" />
-                </StackPanel>
-            </Grid>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                        <Button Content="All" Command="{Binding SetTagFilterCommand}" CommandParameter="ALL" FontSize="10" Padding="6,2" Background="#2D2D30" Foreground="#E2E8F0" CornerRadius="3" />
+                        <Button Content="TODO" Command="{Binding SetTagFilterCommand}" CommandParameter="TODO" FontSize="10" Padding="6,2" Background="#1E3A8A" Foreground="#BFDBFE" CornerRadius="3" />
+                        <Button Content="FIXME" Command="{Binding SetTagFilterCommand}" CommandParameter="FIXME" FontSize="10" Padding="6,2" Background="#7F1D1D" Foreground="#FECACA" CornerRadius="3" />
+                        <Button Content="NOTE" Command="{Binding SetTagFilterCommand}" CommandParameter="NOTE" FontSize="10" Padding="6,2" Background="#064E3B" Foreground="#A7F3D0" CornerRadius="3" />
+                        <Button Content="📄 Export" Command="{Binding ExportMarkdownCommand}" FontSize="10" Padding="6,2" Background="#333333" Foreground="#EEEEEE" CornerRadius="3" ToolTip.Tip="Export TODO list as Markdown document" />
+                        <Button Content="↻" ToolTip.Tip="Refresh" FontSize="10" Padding="6,2" Background="#333333" Foreground="#EEEEEE" CornerRadius="3" Command="{Binding RefreshCommand}" />
+                        <Button Content="🗕" ToolTip.Tip="Minimize bottom panel" FontSize="10" Padding="6,2" Background="#333333" Foreground="#EEEEEE" CornerRadius="3" Command="{Binding MinimizeCommand}" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBox Text="{Binding SearchQuery, Mode=TwoWay}"
+                         Watermark="🔍 Filter tasks by tag, file, or message..."
+                         FontSize="11"
+                         Padding="7,3"
+                         Background="#18181B"
+                         Foreground="#E4E4E7"
+                         BorderBrush="#3F3F46" />
+            </StackPanel>
         </Border>
 
         <!-- Empty State Message -->
@@ -64,7 +66,6 @@
             <ListBox.ItemTemplate>
                 <DataTemplate DataType="plugin:TodoItem">
                     <Grid ColumnDefinitions="Auto,Auto,*" Margin="2,2">
-                        <!-- Tag Badge -->
                         <Border Grid.Column="0"
                                 CornerRadius="3"
                                 Padding="6,1"
@@ -76,7 +77,6 @@
                                        Foreground="#60A5FA" />
                         </Border>
 
-                        <!-- Location (File:Line) -->
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" Margin="0,0,8,0" VerticalAlignment="Center">
                             <TextBlock Text="{Binding RelativePath}"
                                        FontSize="11"
@@ -88,7 +88,6 @@
                                        FontWeight="SemiBold" />
                         </StackPanel>
 
-                        <!-- Message -->
                         <TextBlock Grid.Column="2"
                                    Text="{Binding Message}"
                                    FontSize="12"

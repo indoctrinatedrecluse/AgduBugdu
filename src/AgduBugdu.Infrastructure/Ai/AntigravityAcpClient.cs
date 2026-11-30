@@ -33,6 +33,10 @@ public sealed class AntigravityAcpClient : IAsyncDisposable
     public string? ActiveSessionId { get; private set; }
     public string? AgentTitle { get; private set; }
 
+    public Func<AiOperationMode>? GetOperationMode { get; set; }
+    public Func<AiToolApprovalRequest, Task<bool>>? RequestApprovalAsync { get; set; }
+    public AiActionTracker? ActiveRunTracker { get; set; }
+
     public event EventHandler<string>? TextChunkReceived;
     public event EventHandler<string>? ThoughtChunkReceived;
     public event EventHandler<string>? ToolEventReceived;
@@ -432,15 +436,9 @@ public sealed class AntigravityAcpClient : IAsyncDisposable
 
                         if (hasId)
                         {
-                            // Acknowledge server-to-client requests (e.g. permission checks -> allow once / reject safe default)
                             if (method == "session/request_permission")
                             {
-                                string toolTitle = @params.TryGetProperty("toolCall", out var tc) && tc.TryGetProperty("title", out var tt)
-                                    ? tt.GetString() ?? "tool action"
-                                    : "tool action";
-                                string selectedOptionId = SelectPermissionOptionId(@params);
-                                ToolEventReceived?.Invoke(this, $"Antigravity requested permission: {toolTitle}");
-                                _ = SendResponseLineAsync(idElem.Clone(), new { outcome = new { outcome = "selected", optionId = selectedOptionId } }, ct);
+                                _ = HandlePermissionRequestAsync(idElem.Clone(), @params.Clone(), ct);
                             }
                             else
                             {
@@ -470,7 +468,94 @@ public sealed class AntigravityAcpClient : IAsyncDisposable
         }
     }
 
-    private static string SelectPermissionOptionId(JsonElement @params)
+    private async Task HandlePermissionRequestAsync(JsonElement requestId, JsonElement @params, CancellationToken ct)
+    {
+        try
+        {
+            string toolTitle = "tool action";
+            string toolKindRaw = string.Empty;
+            if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("toolCall", out var tc))
+            {
+                if (tc.TryGetProperty("title", out var tt))
+                    toolTitle = tt.GetString() ?? toolTitle;
+                if (tc.TryGetProperty("kind", out var tk))
+                    toolKindRaw = tk.GetString() ?? string.Empty;
+            }
+
+            var kind = ClassifyAcpToolKind(toolKindRaw, toolTitle);
+            var mode = GetOperationMode?.Invoke() ?? AiOperationMode.Default;
+
+            bool approved = kind switch
+            {
+                AiToolKind.Read => true,
+                AiToolKind.Write => mode is AiOperationMode.Default or AiOperationMode.Turbo,
+                AiToolKind.Command => mode == AiOperationMode.Turbo,
+                _ => false
+            };
+
+            if (!approved)
+            {
+                if (RequestApprovalAsync != null)
+                {
+                    ToolEventReceived?.Invoke(this, $"Awaiting approval ({kind}): {toolTitle}");
+                    approved = await RequestApprovalAsync(new AiToolApprovalRequest
+                    {
+                        Kind = kind,
+                        ToolName = string.IsNullOrWhiteSpace(toolKindRaw) ? kind.ToString() : toolKindRaw,
+                        Title = toolTitle,
+                        Detail = $"Antigravity ACP requested {kind.ToString().ToLowerInvariant()} permission: {toolTitle}",
+                        Source = "Google Antigravity (agy acp)"
+                    }).ConfigureAwait(false);
+                }
+            }
+
+            if (kind == AiToolKind.Read)
+                ActiveRunTracker?.RecordRead(toolTitle, "Antigravity read");
+            else if (kind == AiToolKind.Write)
+                ActiveRunTracker?.RecordWrite(toolTitle, approved ? "approved" : "denied by user", approved, approved);
+            else
+                ActiveRunTracker?.RecordCommand(toolTitle, approved ? "approved" : "denied by user", approved, approved);
+
+            string selectedOptionId = SelectPermissionOptionId(@params, allow: approved);
+            ToolEventReceived?.Invoke(this, approved
+                ? $"Approved {kind}: {toolTitle}"
+                : $"Denied {kind}: {toolTitle}");
+
+            await SendResponseLineAsync(requestId, new
+            {
+                outcome = new { outcome = "selected", optionId = selectedOptionId }
+            }, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Trace.TraceWarning($"[AntigravityAcpClient] Permission handling failed: {ex.Message}");
+        }
+    }
+
+    public static AiToolKind ClassifyAcpToolKind(string? rawKind, string? title)
+    {
+        string k = (rawKind ?? string.Empty).Trim().ToLowerInvariant();
+        string t = (title ?? string.Empty).Trim().ToLowerInvariant();
+
+        if (k is "execute" or "command" or "shell" or "terminal" or "bash" or "run")
+            return AiToolKind.Command;
+
+        if (k is "edit" or "write" or "delete" or "create" or "patch" or "modify" or "move")
+            return AiToolKind.Write;
+
+        if (k is "read" or "search" or "think" or "fetch" or "list")
+            return AiToolKind.Read;
+
+        if (t.Contains("run ") || t.Contains("exec") || t.Contains("command") || t.Contains("bash") || t.Contains("powershell") || t.Contains("terminal") || t.Contains("shell"))
+            return AiToolKind.Command;
+
+        if (t.Contains("write") || t.Contains("edit") || t.Contains("create") || t.Contains("modify") || t.Contains("delete") || t.Contains("save"))
+            return AiToolKind.Write;
+
+        return AiToolKind.Read;
+    }
+
+    public static string SelectPermissionOptionId(JsonElement @params, bool allow = true)
     {
         if (@params.ValueKind == JsonValueKind.Object &&
             @params.TryGetProperty("options", out var opts) &&
@@ -483,16 +568,32 @@ public sealed class AntigravityAcpClient : IAsyncDisposable
                 string? kind = opt.TryGetProperty("kind", out var kindProp) ? kindProp.GetString() : null;
                 if (string.IsNullOrEmpty(optId)) continue;
                 fallback ??= optId;
-                if (string.Equals(kind, "allow_once", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(kind, "allow-once", StringComparison.OrdinalIgnoreCase) ||
-                    optId.Contains("allow", StringComparison.OrdinalIgnoreCase))
+
+                if (allow)
                 {
-                    return optId;
+                    if (string.Equals(kind, "allow_once", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kind, "allow-once", StringComparison.OrdinalIgnoreCase) ||
+                        optId.Contains("allow", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return optId;
+                    }
+                }
+                else
+                {
+                    if (string.Equals(kind, "reject_once", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kind, "reject-once", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kind, "reject_always", StringComparison.OrdinalIgnoreCase) ||
+                        optId.Contains("reject", StringComparison.OrdinalIgnoreCase) ||
+                        optId.Contains("deny", StringComparison.OrdinalIgnoreCase) ||
+                        optId.Contains("cancel", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return optId;
+                    }
                 }
             }
             if (!string.IsNullOrEmpty(fallback)) return fallback;
         }
-        return "allow_once";
+        return allow ? "allow_once" : "reject_once";
     }
 
     private void HandleSessionUpdate(JsonElement @params)

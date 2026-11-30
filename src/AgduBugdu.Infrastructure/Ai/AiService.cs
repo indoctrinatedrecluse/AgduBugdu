@@ -3,7 +3,9 @@ using System.ClientModel;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using AgduBugdu.Core.Ai;
@@ -20,11 +22,21 @@ namespace AgduBugdu.Infrastructure.Ai;
 /// </summary>
 public sealed class AiService : IAiService
 {
-    private readonly Func<AiSettings, IChatClient>? _testClientFactory;
+    private static readonly HttpClient SharedModelProbeClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(10)
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(15)
+    };
 
-    public AiService(Func<AiSettings, IChatClient>? testClientFactory = null)
+    private readonly Func<AiSettings, IChatClient>? _testClientFactory;
+    private readonly HttpClient _modelProbeClient;
+
+    public AiService(Func<AiSettings, IChatClient>? testClientFactory = null, HttpClient? modelProbeClient = null)
     {
         _testClientFactory = testClientFactory;
+        _modelProbeClient = modelProbeClient ?? SharedModelProbeClient;
     }
 
     public int CountTokens(string text, string? modelId = null)
@@ -255,6 +267,19 @@ public sealed class AiService : IAiService
         CancellationToken ct = default)
     {
         var models = new List<string>();
+        var preset = AiProviderCatalog.GetPreset(settings.Provider);
+
+        if (preset.RequiresApiKey && string.IsNullOrWhiteSpace(settings.ApiKey))
+        {
+            return (false, models, $"API key is required for {preset.DisplayName}.");
+        }
+
+        if (preset.RequiresEndpoint &&
+            (string.IsNullOrWhiteSpace(settings.EndpointUrl) || !Uri.TryCreate(settings.EndpointUrl.Trim(), UriKind.Absolute, out _)))
+        {
+            return (false, models, $"A valid Endpoint URL is required for {preset.DisplayName}.");
+        }
+
         try
         {
             if (settings.Provider == AiProviderKind.Ollama)
@@ -276,7 +301,7 @@ public sealed class AiService : IAiService
                 var openAi = new OpenAIClient(new ApiKeyCredential(key), new OpenAIClientOptions { Endpoint = new Uri(endpoint) });
                 var modelClient = openAi.GetOpenAIModelClient();
                 var result = await modelClient.GetModelsAsync(ct).ConfigureAwait(false);
-                foreach (var m in result.Value.Take(60))
+                foreach (var m in result.Value.Take(80))
                 {
                     if (!string.IsNullOrWhiteSpace(m.Id)) models.Add(m.Id);
                 }
@@ -285,13 +310,57 @@ public sealed class AiService : IAiService
 
             if (settings.Provider == AiProviderKind.Gemini)
             {
-                models.AddRange(new[] { "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash" });
+                using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models?pageSize=60");
+                req.Headers.TryAddWithoutValidation("x-goog-api-key", settings.ApiKey.Trim());
+                using var resp = await _modelProbeClient.SendAsync(req, ct).ConfigureAwait(false);
+                string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return (false, models, $"Gemini returned HTTP {(int)resp.StatusCode}: {ExtractApiErrorMessage(body, resp.ReasonPhrase)}");
+                }
+
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("models", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        string? name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+
+                        bool supportsGenerate = !item.TryGetProperty("supportedGenerationMethods", out var methods) ||
+                            methods.ValueKind != JsonValueKind.Array ||
+                            methods.EnumerateArray().Any(m => string.Equals(m.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase));
+
+                        if (supportsGenerate)
+                        {
+                            models.Add(name.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? name["models/".Length..] : name);
+                        }
+                    }
+                }
                 return (true, models, null);
             }
 
             if (settings.Provider == AiProviderKind.Anthropic)
             {
-                models.AddRange(new[] { "claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest" });
+                using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.anthropic.com/v1/models?limit=60");
+                req.Headers.TryAddWithoutValidation("x-api-key", settings.ApiKey.Trim());
+                req.Headers.TryAddWithoutValidation("anthropic-version", "2023-06-01");
+                using var resp = await _modelProbeClient.SendAsync(req, ct).ConfigureAwait(false);
+                string body = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                {
+                    return (false, models, $"Anthropic returned HTTP {(int)resp.StatusCode}: {ExtractApiErrorMessage(body, resp.ReasonPhrase)}");
+                }
+
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        string? id = item.TryGetProperty("id", out var idProp) ? idProp.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(id)) models.Add(id);
+                    }
+                }
                 return (true, models, null);
             }
 
@@ -305,8 +374,27 @@ public sealed class AiService : IAiService
         }
         catch (Exception ex)
         {
-            return (false, models, $"Unable to fetch models from {settings.Provider}: {ex.Message}");
+            return (false, models, $"Connection failed ({settings.Provider}): {ex.Message}");
         }
+    }
+
+    private static string ExtractApiErrorMessage(string body, string? fallback)
+    {
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(body);
+                if (doc.RootElement.TryGetProperty("error", out var err) &&
+                    err.ValueKind == JsonValueKind.Object &&
+                    err.TryGetProperty("message", out var msg))
+                {
+                    return msg.GetString() ?? fallback ?? "Request rejected";
+                }
+            }
+            catch { }
+        }
+        return string.IsNullOrWhiteSpace(fallback) ? "Request rejected" : fallback;
     }
 
     private static List<ChatMessage> ToMeaiMessages(IReadOnlyList<AiChatMessage> messages)
